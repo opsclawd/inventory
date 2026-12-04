@@ -39,6 +39,9 @@ jobs:
       - name: Fail-closed no-stubs & unsafe SQL gate
         run: pnpm verify:no-stubs
 
+      - name: Build Next.js production bundle
+        run: pnpm build
+
       - name: Run offline unit & manifest tests
         run: pnpm test
 

@@ -17,7 +17,7 @@ import {
   handleLabelSheetGet,
   handleLabelSheetPost,
   type LabelSheetRepository,
-} from '@/app/api/shared/labels/sheet/route';
+} from '@/modules/shared-ops/locations-qr/label-sheet-route.handler';
 import type { TenantExecutionContext } from '@/infrastructure/db/tenant-transaction';
 import {
   AuthError,

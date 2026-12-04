@@ -194,7 +194,8 @@ describe('prisma runtime configuration and singleton construction', () => {
 
     it('caches singleton on globalThis in development and does not cache globally in production', async () => {
       process.env.DATABASE_URL = VALID_POOLER_URL;
-      process.env.NODE_ENV = 'development';
+      (process.env as Record<string, string | undefined>).NODE_ENV =
+        'development';
       vi.resetModules();
 
       const devMod1 = await import('../prisma');
@@ -206,7 +207,7 @@ describe('prisma runtime configuration and singleton construction', () => {
       expect(devMod2.prisma).toBe(devClient1);
 
       delete globalThis.__inventoryPrismaClient;
-      process.env.NODE_ENV = 'production';
+      (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
       vi.resetModules();
 
       const prodMod = await import('../prisma');

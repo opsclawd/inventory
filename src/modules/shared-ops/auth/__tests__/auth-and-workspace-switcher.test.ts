@@ -1352,7 +1352,7 @@ describe('Issue #4: Multi-Tenant Auth Context, 7-Role RBAC & Organization Worksp
     it('hard-throws outside NODE_ENV === "test", rejects malformed inputs, and ignores spoofed role headers', async () => {
       const repo = store.toRepository();
 
-      process.env.NODE_ENV = 'production';
+      (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
       await expect(
         resolveTestHeaderAuthContext(
           { 'x-test-user-id': PHASE1A_SEED_IDS.users.architectCfo },
@@ -1360,7 +1360,7 @@ describe('Issue #4: Multi-Tenant Auth Context, 7-Role RBAC & Organization Worksp
         ),
       ).rejects.toMatchObject({ status: 500, code: 'AUTH_CONFIGURATION_ERROR' });
 
-      process.env.NODE_ENV = 'test';
+      (process.env as Record<string, string | undefined>).NODE_ENV = 'test';
 
       await expect(
         resolveTestHeaderAuthContext({}, { repository: repo }),

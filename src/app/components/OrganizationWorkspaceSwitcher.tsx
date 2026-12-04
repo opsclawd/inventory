@@ -68,6 +68,21 @@ export function OrganizationWorkspaceSwitcher({
                   data-active="true"
                   data-organization-id={membership.organizationId}
                   title={membership.organizationName}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    minHeight: '56px',
+                    minWidth: '56px',
+                    padding: '0 16px',
+                    backgroundColor: '#1D4ED8',
+                    color: '#FFFFFF',
+                    border: '2px solid #93C5FD',
+                    borderRadius: '8px',
+                    fontSize: '15px',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                  }}
                 >
                   [{label}]
                 </span>
@@ -88,6 +103,22 @@ export function OrganizationWorkspaceSwitcher({
                   data-active="false"
                   data-organization-id={membership.organizationId}
                   title={`Switch to ${membership.organizationName}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    minHeight: '56px',
+                    minWidth: '56px',
+                    padding: '0 16px',
+                    backgroundColor: '#1E293B',
+                    color: '#FFFFFF',
+                    border: '2px solid #94A3B8',
+                    borderRadius: '8px',
+                    fontSize: '15px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
                 >
                   [{label}]
                 </button>
