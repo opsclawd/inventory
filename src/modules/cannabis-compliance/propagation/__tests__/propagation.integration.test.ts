@@ -76,53 +76,11 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
     });
 
     afterAll(async () => {
-      if (ownerPrisma) {
-        if (createdOrgIds.length > 0) {
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "cannabis"."CanonicalInventoryEvent"
-            WHERE "organizationId" = ANY(${createdOrgIds}::uuid[])
-          `;
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "shared"."CustodyEvent"
-            WHERE "organizationId" = ANY(${createdOrgIds}::uuid[])
-          `;
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "shared"."AuditLog"
-            WHERE "organizationId" = ANY(${createdOrgIds}::uuid[])
-          `;
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "cannabis"."CannabisLot"
-            WHERE "organizationId" = ANY(${createdOrgIds}::uuid[])
-          `;
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "cannabis"."CannabisStrain"
-            WHERE "organizationId" = ANY(${createdOrgIds}::uuid[])
-          `;
-        }
-        if (createdMembershipIds.length > 0) {
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "shared"."OrganizationMembership"
-            WHERE "id" = ANY(${createdMembershipIds}::uuid[])
-          `;
-        }
-        if (createdLocationIds.length > 0) {
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "shared"."StorageLocation"
-            WHERE "id" = ANY(${createdLocationIds}::uuid[])
-          `;
-        }
-        if (createdUserIds.length > 0) {
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "shared"."User"
-            WHERE "id" = ANY(${createdUserIds}::uuid[])
-          `;
-        }
-        if (createdOrgIds.length > 0) {
-          await ownerPrisma.$executeRaw`
-            DELETE FROM "shared"."Organization"
-            WHERE "id" = ANY(${createdOrgIds}::uuid[])
-          `;
-        }
+      if (ownerPrisma && createdMembershipIds.length > 0) {
+        await ownerPrisma.$executeRaw`
+          DELETE FROM "shared"."OrganizationMembership"
+          WHERE "id" = ANY(${createdMembershipIds}::uuid[])
+        `;
       }
       await Promise.allSettled([
         runtimePrisma?.$disconnect(),
