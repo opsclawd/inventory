@@ -185,6 +185,8 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
     it('aggregates 3 rooms, nets cross-cutoff shared.Expense rows under FORCE RLS, generates %PDF-1.4 spec sheet, and enforces revocation & cross-tenant isolation', async () => {
       const strainId = randomUUID();
       const fresh124Id = randomUUID();
+      const fresh115Id = randomUUID();
+      const freshCId = randomUUID();
       const dry124Id = randomUUID();
       const dry115Id = randomUUID();
       const dryCId = randomUUID();
@@ -218,6 +220,28 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             lotStage: CannabisLotStage.FRESH_HARVEST,
             pathogenStatus: CannabisPathogenStatus.CLEAN,
             roomCode: 'ROOM_124',
+            trackingUnit: CannabisTrackingUnit.TENTH_GRAMS,
+            netMassTenthGrams: 0n,
+          },
+          {
+            id: fresh115Id,
+            organizationId: orgAId,
+            lotBarcode: `LOT-${tag}-F115`,
+            strainId,
+            lotStage: CannabisLotStage.FRESH_HARVEST,
+            pathogenStatus: CannabisPathogenStatus.CLEAN,
+            roomCode: 'ROOM_115',
+            trackingUnit: CannabisTrackingUnit.TENTH_GRAMS,
+            netMassTenthGrams: 0n,
+          },
+          {
+            id: freshCId,
+            organizationId: orgAId,
+            lotBarcode: `LOT-${tag}-FC`,
+            strainId,
+            lotStage: CannabisLotStage.FRESH_HARVEST,
+            pathogenStatus: CannabisPathogenStatus.CLEAN,
+            roomCode: 'ROOM_C',
             trackingUnit: CannabisTrackingUnit.TENTH_GRAMS,
             netMassTenthGrams: 0n,
           },
@@ -288,7 +312,7 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             organizationId: orgAId,
             runNumber: `RUN-${tag}-124`,
             runType: CannabisRunType.DRYING_CURING,
-            status: CannabisProductionRunStatus.FINALIZED,
+            status: CannabisProductionRunStatus.IN_PROGRESS,
             totalInputMassTenthGrams: 1_920_000n,
             totalOutputMassTenthGrams: 480_000n,
             processLossMassTenthGrams: 1_440_000n,
@@ -302,7 +326,7 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             organizationId: orgAId,
             runNumber: `RUN-${tag}-115`,
             runType: CannabisRunType.DRYING_CURING,
-            status: CannabisProductionRunStatus.FINALIZED,
+            status: CannabisProductionRunStatus.IN_PROGRESS,
             totalInputMassTenthGrams: 1_440_000n,
             totalOutputMassTenthGrams: 360_000n,
             processLossMassTenthGrams: 1_080_000n,
@@ -316,7 +340,7 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             organizationId: orgAId,
             runNumber: `RUN-${tag}-C`,
             runType: CannabisRunType.DRYING_CURING,
-            status: CannabisProductionRunStatus.FINALIZED,
+            status: CannabisProductionRunStatus.IN_PROGRESS,
             totalInputMassTenthGrams: 960_000n,
             totalOutputMassTenthGrams: 240_000n,
             processLossMassTenthGrams: 720_000n,
@@ -328,14 +352,30 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
         ],
       });
 
-      await ownerPrisma.productionRunInput.create({
-        data: {
-          id: randomUUID(),
-          organizationId: orgAId,
-          productionRunId: run124Id,
-          sourceLotId: fresh124Id,
-          consumedMassTenthGrams: 1_920_000n,
-        },
+      await ownerPrisma.productionRunInput.createMany({
+        data: [
+          {
+            id: randomUUID(),
+            organizationId: orgAId,
+            productionRunId: run124Id,
+            sourceLotId: fresh124Id,
+            consumedMassTenthGrams: 1_920_000n,
+          },
+          {
+            id: randomUUID(),
+            organizationId: orgAId,
+            productionRunId: run115Id,
+            sourceLotId: fresh115Id,
+            consumedMassTenthGrams: 1_440_000n,
+          },
+          {
+            id: randomUUID(),
+            organizationId: orgAId,
+            productionRunId: runCId,
+            sourceLotId: freshCId,
+            consumedMassTenthGrams: 960_000n,
+          },
+        ],
       });
 
       await ownerPrisma.productionRunOutput.createMany({
@@ -365,6 +405,11 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             yieldedFlowerMassTenthGrams: 240_000n,
           },
         ],
+      });
+
+      await ownerPrisma.productionRun.updateMany({
+        where: { id: { in: [run124Id, run115Id, runCId] } },
+        data: { status: CannabisProductionRunStatus.FINALIZED },
       });
 
       await ownerPrisma.labCoaRecord.create({
