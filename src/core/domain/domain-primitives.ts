@@ -1,5 +1,12 @@
 import type { UserRole } from '@prisma/client';
 
+export type ComplianceBoundaryKind =
+  | 'INTERNAL_QAP_POLICY'
+  | 'STATUTORY_HEALTH_CANADA_SOR_2025_43'
+  | 'STATUTORY_HEALTH_CANADA_SOR_2025_45'
+  | 'STATUTORY_HEALTH_CANADA_CTLS'
+  | 'STATUTORY_CRA_B300';
+
 export type DomainRuleErrorCode =
   | 'INVALID_MONETARY_AMOUNT'
   | 'NEGATIVE_MONETARY_AMOUNT'
@@ -66,7 +73,46 @@ export type DomainRuleErrorCode =
   | 'INSUFFICIENT_LIQUID_RESERVE_CAPACITY'
   | 'OEM_FITMENT_UNVERIFIED'
   | 'LHD_PART_BLOCKED_FOR_RHD_EXPORT'
-  | 'FIU_CDD_ID_REQUIRED';
+  | 'FIU_CDD_ID_REQUIRED'
+  | 'MOTHER_PATHOGEN_QUARANTINED'
+  | 'INVALID_MOTHER_LOT_STAGE'
+  | 'CANOPY_LIMIT_EXCEEDED'
+  | 'INVALID_CANOPY_AREA'
+  | 'INVALID_BIGINT_MASS'
+  | 'NEGATIVE_BIGINT_MASS'
+  | 'INVALID_PRODUCTION_RUN_TRANSITION'
+  | 'PRODUCTION_RUN_IMMUTABLE'
+  | 'PRODUCTION_RUN_VOID_REASON_REQUIRED'
+  | 'PRODUCTION_RUN_INPUTS_REQUIRED'
+  | 'PRODUCTION_RUN_OUTPUTS_REQUIRED'
+  | 'PRODUCTION_RUN_TOTAL_MISMATCH'
+  | 'PRODUCTION_RUN_MASS_BALANCE_VIOLATED'
+  | 'PRODUCTION_RUN_DUPLICATE_LOT'
+  | 'INSUFFICIENT_LOT_MASS'
+  | 'QAP_VARIANCE_REVIEW_REQUIRED'
+  | 'QAP_SIGNOFF_UNAUTHORIZED'
+  | 'MICRO_PROCESSING_ANNUAL_CAP_EXCEEDED'
+  | 'DESTRUCTION_STREAM_REQUIRED'
+  | 'DESTRUCTION_WITNESS_REQUIRED'
+  | 'DESTRUCTION_SELF_WITNESS_FORBIDDEN'
+  | 'DESTRUCTION_SECOND_WITNESS_REQUIRED'
+  | 'DESTRUCTION_PLANT_COUNT_REQUIRED'
+  | 'DESTRUCTION_NET_MASS_REQUIRED'
+  | 'DESTRUCTION_REASON_OR_METHOD_REQUIRED'
+  | 'DESTRUCTION_EVIDENCE_PHOTO_REQUIRED'
+  | 'LOT_COMPLIANCE_HOLD_ACTIVE'
+  | 'LAB_COA_REQUIRED'
+  | 'LAB_COA_PANEL_FAILED'
+  | 'PRODUCT_NNCP_REQUIRED'
+  | 'PRODUCT_PCP_REQUIRED'
+  | 'EXTRACT_THC_MEASUREMENT_REQUIRED'
+  | 'EXTRACT_THC_CONTAINER_CAP_EXCEEDED'
+  | 'INVALID_CTLS_CLASS'
+  | 'CTLS_OBSERVED_CLOSING_REQUIRED'
+  | 'CTLS_CONTINUITY_TOLERANCE_EXCEEDED'
+  | 'B300_OBSERVED_CLOSING_REQUIRED'
+  | 'B300_OPENING_BALANCE_DRIFT'
+  | 'B300_AMBIGUOUS_DUTY_BASIS';
 
 export class DomainRuleError<
   TCode extends string = DomainRuleErrorCode,
@@ -218,6 +264,57 @@ export function sumSignedSafeInts(
     total += BigInt(val);
   }
   return bigIntToSafeNumber(total, fieldName);
+}
+
+export function assertBigInt(value: bigint, fieldName: string): bigint {
+  if (typeof value !== 'bigint') {
+    throw new DomainRuleError(
+      'INVALID_BIGINT_MASS',
+      `${fieldName} must be a bigint integer quantity.`,
+      { fieldName, value: String(value) },
+    );
+  }
+  return value;
+}
+
+export function assertNonNegativeBigInt(value: bigint, fieldName: string): bigint {
+  const checked = assertBigInt(value, fieldName);
+  if (checked < 0n) {
+    throw new DomainRuleError(
+      'NEGATIVE_BIGINT_MASS',
+      `${fieldName} must be a non-negative bigint integer quantity.`,
+      { fieldName, value: checked.toString() },
+    );
+  }
+  return checked;
+}
+
+export function assertPositiveBigInt(value: bigint, fieldName: string): bigint {
+  const checked = assertBigInt(value, fieldName);
+  if (checked <= 0n) {
+    throw new DomainRuleError(
+      'INVALID_BIGINT_MASS',
+      `${fieldName} must be a strictly positive bigint integer quantity.`,
+      { fieldName, value: checked.toString() },
+    );
+  }
+  return checked;
+}
+
+export function absBigInt(value: bigint): bigint {
+  const checked = assertBigInt(value, 'value');
+  return checked < 0n ? -checked : checked;
+}
+
+export function sumBigInts(
+  values: readonly bigint[],
+  fieldName = 'values',
+): bigint {
+  let total = 0n;
+  for (let i = 0; i < values.length; i += 1) {
+    total += assertBigInt(values[i]!, `${fieldName}[${i}]`);
+  }
+  return total;
 }
 
 export interface Rational {
