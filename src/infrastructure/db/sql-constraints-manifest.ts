@@ -1490,6 +1490,62 @@ export function validateIssue25MigrationSql(
   };
 }
 
+export function validateIssue26MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 26 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 26 migration SQL contains only comments.'],
+    };
+  }
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 26 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 26 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 26 migration must not add broad default or all-table grants.');
+  }
+
+  if (
+    !/ALTER\s+TYPE\s+"?shared"?\."?ExpenseCategory"?\s+ADD\s+VALUE\s+(?:IF\s+NOT\s+EXISTS\s+)?'FACILITY_RETROFIT_CAPEX'/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Missing ALTER TYPE "shared"."ExpenseCategory" ADD VALUE \'FACILITY_RETROFIT_CAPEX\'.',
+    );
+  }
+
+  const lotTblRe = quoteTablePattern('cannabis', 'CannabisLot');
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${lotTblRe}\\s+ADD\\s+COLUMN\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?"macroPhotoUrls"\\s+TEXT\\[\\]\\s+NOT\\s+NULL\\s+DEFAULT\\s+ARRAY\\[\\]::TEXT\\[\\]`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push(
+      'Missing ALTER TABLE "cannabis"."CannabisLot" ADD COLUMN "macroPhotoUrls" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[].',
+    );
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
 /**
  * Deterministically validates migration DDL text against all Issue #2 security,
  * RLS, least-privilege, composite-FK, CHECK, partial-index, and trigger invariants.

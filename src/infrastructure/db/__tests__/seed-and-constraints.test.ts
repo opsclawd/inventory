@@ -25,6 +25,7 @@ import {
   validateIssue10MigrationSql,
   validateIssue23MigrationSql,
   validateIssue25MigrationSql,
+  validateIssue26MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -234,6 +235,35 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
           /AND NEW\."qapReleasedByUserId" IS NOT DISTINCT FROM OLD\."qapReleasedByUserId"/g,
           '',
         ),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue26MigrationSql against 0008_cannabis_scoreboard_capex_and_photos/migration.sql and rejects weakened DDL', () => {
+    const sql0008 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0008_cannabis_scoreboard_capex_and_photos/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue26MigrationSql(sql0008);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue26MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue26MigrationSql(
+        `${sql0008}\nALTER TABLE "cannabis"."CannabisLot" DISABLE ROW LEVEL SECURITY;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue26MigrationSql(
+        sql0008.replace("'FACILITY_RETROFIT_CAPEX'", "'OTHER_CAPEX'"),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue26MigrationSql(
+        sql0008.replace('"macroPhotoUrls"', '"otherUrls"'),
       ).ok,
     ).toBe(false);
   });
