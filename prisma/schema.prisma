@@ -1194,6 +1194,15 @@ enum CannabisDestructionStream {
   @@schema("cannabis")
 }
 
+enum CannabisPathogenStatus {
+  UNTESTED
+  PENDING_LAB
+  CLEAN
+  QUARANTINED_POSITIVE
+
+  @@schema("cannabis")
+}
+
 enum CanonicalCannabisEventType {
   PROPAGATION_SPAWN
   HARVEST_INTAKE
@@ -1239,6 +1248,10 @@ model CannabisLot {
   childCloneLots          CannabisLot[]             @relation("MotherToCloneLots")
 
   lotStage                CannabisLotStage
+  pathogenStatus          CannabisPathogenStatus    @default(UNTESTED)
+  pathogenTestedAt        DateTime?
+  canopyAreaSqCm          Int?                      // Stacked vertical canopy surface area in cm² (800 m² = 8,000,000 cm² ceiling)
+  roomCode                String?                   // e.g., "ROOM_124", "ROOM_115", "ROOM_C", "PROP", "MOTHER"
   trackingUnit            CannabisTrackingUnit      @default(TENTH_GRAMS)
   discreteUnits           Int                       @default(0)  // Plant count or discrete packaged retail units
   netMassTenthGrams       BigInt                    @default(0)  // 0.1g = 0.0001 kg exact integer mass for Health Canada CTLS kg reporting
@@ -1264,6 +1277,8 @@ model CannabisLot {
 
   @@unique([organizationId, id])
   @@index([organizationId, lotStage])
+  @@index([organizationId, pathogenStatus])
+  @@index([organizationId, parentMotherLotId])
   @@index([storageLocationId])
   @@index([strainId])
   @@schema("cannabis")

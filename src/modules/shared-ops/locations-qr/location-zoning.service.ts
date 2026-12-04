@@ -151,6 +151,12 @@ export type ZoningEntitySnapshot =
       readonly partCategoryName: string;
       readonly storageLocationId: string | null;
       readonly donorVehicleFluidsDrainedAt: Date | string | null;
+    }
+  | {
+      readonly kind: 'CANNABIS_LOT';
+      readonly id: string;
+      readonly organizationId: string;
+      readonly storageLocationId: string | null;
     };
 
 export type CapacityGateEnforcementMode = 'HARD_BLOCK' | 'WARN_ONLY' | 'DISABLED';
@@ -197,30 +203,42 @@ export class LocationZoningService {
     const entityOrgId = input.entity.organizationId.trim().toLowerCase();
     const locationOrgId = input.location.organizationId.trim().toLowerCase();
 
+    const isCannabis = input.entity.kind === 'CANNABIS_LOT';
+    const expectedOrgType: OrganizationType = isCannabis
+      ? 'CANNABIS_NURSERY_AND_PROCESSING'
+      : 'SALVAGE_AND_EXPORT';
+    const entityDomain = isCannabis ? 'CANNABIS' : 'SALVAGE';
+
     if (
       activeOrgId.length === 0 ||
-      input.activeOrganizationType !== 'SALVAGE_AND_EXPORT' ||
+      input.activeOrganizationType !== expectedOrgType ||
       entityOrgId !== activeOrgId
     ) {
       throw new LocationCustodyError(
         'SITE_ZONING_VIOLATION',
-        'Active organization workspace does not match target salvage inventory.',
+        isCannabis
+          ? 'Active organization workspace does not match target cannabis inventory.'
+          : 'Active organization workspace does not match target salvage inventory.',
       );
     }
 
     const requiresFluidDrainageCheck =
       input.entity.kind === 'VEHICLE'
         ? input.entity.assetCategory === 'AUTOMOBILE'
-        : isFluidBearingPowertrainPartCategory(input.entity.partCategoryName);
+        : input.entity.kind === 'PART'
+          ? isFluidBearingPowertrainPartCategory(input.entity.partCategoryName)
+          : false;
 
     const fluidsDrainedAt =
       input.entity.kind === 'VEHICLE'
         ? input.entity.fluidsDrainedAt
-        : input.entity.donorVehicleFluidsDrainedAt;
+        : input.entity.kind === 'PART'
+          ? input.entity.donorVehicleFluidsDrainedAt
+          : null;
 
     const custodyDecision = evaluateLocationCustodyCheck({
       entityOrganizationId: entityOrgId,
-      entityDomain: 'SALVAGE',
+      entityDomain,
       locationOrganizationId: locationOrgId,
       locationAllowedOrgType: input.location.allowedOrgType,
       locationOperationalStatus: input.location.locationOperationalStatus,
