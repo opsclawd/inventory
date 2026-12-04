@@ -24,6 +24,7 @@ import {
   hasPinnedEmptySearchPath,
   validateIssue10MigrationSql,
   validateIssue23MigrationSql,
+  validateIssue25MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -182,6 +183,57 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
     expect(
       validateIssue23MigrationSql(
         `${sql0006}\nALTER TABLE "cannabis"."CannabisLot" DISABLE ROW LEVEL SECURITY;\n`,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue25MigrationSql against 0007_cannabis_lab_coa_and_pcp/migration.sql and rejects weakened DDL', () => {
+    const sql0007 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0007_cannabis_lab_coa_and_pcp/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue25MigrationSql(sql0007);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue25MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          'ALTER TABLE "cannabis"."LabCoaRecord" FORCE ROW LEVEL SECURITY;',
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        `${sql0007}\nGRANT UPDATE ON TABLE "cannabis"."LabCoaRecord" TO erp_app_user;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          /AND "pathogenStatus" <> 'QUARANTINED_POSITIVE'/g,
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          /OR "lotStage" IN \('MOTHER_PLANT', 'CLONE_TRAY', 'VEGETATIVE_BATCH'\)/g,
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          /AND NEW\."qapReleasedByUserId" IS NOT DISTINCT FROM OLD\."qapReleasedByUserId"/g,
+          '',
+        ),
       ).ok,
     ).toBe(false);
   });

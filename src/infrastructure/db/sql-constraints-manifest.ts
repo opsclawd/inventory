@@ -690,7 +690,57 @@ export const EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS: readonly CheckConstraintSpe
       table: 'CannabisLot',
       name: 'cannabis_lot_canopy_area_non_negative',
     },
+    {
+      schema: 'cannabis',
+      table: 'LabCoaRecord',
+      name: 'cannabis_lab_coa_bps_and_key_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      name: 'cannabis_lot_qap_release_and_pcp_check',
+    },
   ];
+
+export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
+  {
+    schema: 'cannabis',
+    table: 'LabCoaRecord',
+    requiredPolicies: ['tenant_isolation_lab_coa_record'],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['UPDATE', 'DELETE', 'TRUNCATE'],
+  },
+];
+
+export const EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS: readonly CompositeTenantFkSpec[] =
+  [
+    {
+      schema: 'cannabis',
+      table: 'LabCoaRecord',
+      column: 'cannabisLotId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisLot',
+    },
+  ];
+
+export const EXPECTED_INCREMENTAL_TRIGGERS: readonly TriggerSpec[] = [
+  {
+    schema: 'cannabis',
+    table: 'LabCoaRecord',
+    triggerName: 'lock_lab_coa_record',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['UPDATE', 'DELETE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisLot',
+    triggerName: 'revoke_qap_release_on_compliance_hold',
+    functionSchema: 'cannabis',
+    functionName: 'revoke_qap_release_on_compliance_hold',
+    events: ['UPDATE'],
+  },
+];
 
 export const FORBIDDEN_CHECK_CONSTRAINTS: readonly CheckConstraintSpec[] = [
   {
@@ -1189,6 +1239,251 @@ export function validateIssue23MigrationSql(
   if (!/"CannabisLot_organizationId_parentMotherLotId_idx"/i.test(sql)) {
     errors.push('Missing index CannabisLot_organizationId_parentMotherLotId_idx.');
   }
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue25MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 25 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 25 migration SQL contains only comments.'],
+    };
+  }
+
+  const statements = splitSqlStatements(sql);
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 25 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 25 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 25 migration must not add broad default or all-table grants.');
+  }
+
+  const labCoaTblRe = quoteTablePattern('cannabis', 'LabCoaRecord');
+  const lotTblRe = quoteTablePattern('cannabis', 'CannabisLot');
+
+  if (!new RegExp(`CREATE\\s+TABLE\\s+${labCoaTblRe}\\s*\\(`, 'i').test(sql)) {
+    errors.push('Missing CREATE TABLE "cannabis"."LabCoaRecord".');
+  }
+  if (
+    !/"LabCoaRecord_organizationId_cannabisLotId_testedAt_createdAt_id_idx"/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Missing deterministic composite index LabCoaRecord_organizationId_cannabisLotId_testedAt_createdAt_id_idx.',
+    );
+  }
+
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+ADD\\s+CONSTRAINT\\s+[^;]+FOREIGN\\s+KEY\\s*\\(\\s*"organizationId"\\s*,\\s*"cannabisLotId"\\s*\\)\\s*REFERENCES\\s+${lotTblRe}\\s*\\(\\s*"organizationId"\\s*,\\s*"id"\\s*\\)`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push(
+      'Missing composite tenant FK ("organizationId", "cannabisLotId") on "cannabis"."LabCoaRecord" -> "cannabis"."CannabisLot".',
+    );
+  }
+
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+      'i',
+    ).test(sql) ||
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push('Missing ENABLE/FORCE ROW LEVEL SECURITY on "cannabis"."LabCoaRecord".');
+  }
+
+  const policyStmt = statements.find((stmt) =>
+    new RegExp(
+      `CREATE\\s+POLICY\\s+"?tenant_isolation_lab_coa_record"?\\s+ON\\s+${labCoaTblRe}`,
+      'i',
+    ).test(stmt),
+  );
+  if (
+    !policyStmt ||
+    !/\bUSING\s*\([\s\S]*?"shared"\."current_org_id"\(\)/i.test(policyStmt) ||
+    !/\bWITH\s+CHECK\s*\([\s\S]*?"shared"\."current_org_id"\(\)/i.test(
+      policyStmt,
+    )
+  ) {
+    errors.push(
+      'Policy "tenant_isolation_lab_coa_record" must enforce "shared"."current_org_id"() in both USING and WITH CHECK.',
+    );
+  }
+
+  const revokeIdx = statements.findIndex((stmt) =>
+    new RegExp(
+      `^REVOKE\\s+ALL\\s+ON\\s+TABLE\\s+${labCoaTblRe}\\s+FROM\\s+[^;]*\\bPUBLIC\\b[^;]*\\berp_app_user\\b`,
+      'i',
+    ).test(stmt),
+  );
+  const grantIdx = statements.findIndex((stmt) =>
+    new RegExp(
+      `^GRANT\\s+SELECT\\s*,\\s*INSERT\\s+ON\\s+TABLE\\s+${labCoaTblRe}\\s+TO\\s+erp_app_user\\b`,
+      'i',
+    ).test(stmt),
+  );
+  if (revokeIdx === -1 || grantIdx === -1 || grantIdx <= revokeIdx) {
+    errors.push(
+      'Must execute REVOKE ALL ON TABLE "cannabis"."LabCoaRecord" FROM PUBLIC, erp_app_user followed by GRANT SELECT, INSERT TO erp_app_user.',
+    );
+  }
+
+  const forbiddenLabCoaGrant = statements.some(
+    (stmt) =>
+      /^GRANT\b/i.test(stmt) &&
+      new RegExp(`\\bON\\s+(?:TABLE\\s+)?${labCoaTblRe}(?=[\\s;,(]|$)`, 'i').test(
+        stmt,
+      ) &&
+      /\bTO\s+[^;]*\berp_app_user\b/i.test(stmt) &&
+      /\b(?:UPDATE|DELETE|TRUNCATE|ALL)\b/i.test(stmt),
+  );
+  if (forbiddenLabCoaGrant) {
+    errors.push(
+      'Forbidden UPDATE/DELETE/TRUNCATE/ALL grant detected on "cannabis"."LabCoaRecord" for erp_app_user.',
+    );
+  }
+
+  const lockCoaTrig = statements.some((stmt) =>
+    new RegExp(
+      `CREATE\\s+TRIGGER\\s+"?lock_lab_coa_record"?\\s+BEFORE\\s+UPDATE\\s+OR\\s+DELETE\\s+ON\\s+${labCoaTblRe}[\\s\\S]*?\\bEXECUTE\\s+(?:FUNCTION|PROCEDURE)\\s+"?shared"?\\."?prevent_audit_tampering"?\\s*\\(`,
+      'i',
+    ).test(stmt),
+  );
+  if (!lockCoaTrig) {
+    errors.push(
+      'Missing BEFORE UPDATE OR DELETE trigger "lock_lab_coa_record" invoking "shared"."prevent_audit_tampering"().',
+    );
+  }
+
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+ADD\\s+CONSTRAINT\\s+"?cannabis_lab_coa_bps_and_key_check"?\\s+CHECK\\s*\\(`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push('Missing CHECK constraint "cannabis_lab_coa_bps_and_key_check".');
+  }
+
+  for (const colPattern of [
+    /"nncpSubmittedAt"\s+TIMESTAMP/i,
+    /"pcpDocumentStorageKey"\s+TEXT/i,
+    /"pcpSha256Hash"\s+TEXT/i,
+    /"releaseProductClass"\s+TEXT/i,
+    /"qapReleasedAt"\s+TIMESTAMP/i,
+    /"qapReleasedByUserId"\s+UUID/i,
+  ]) {
+    if (!colPattern.test(sql)) {
+      errors.push(`Missing CannabisLot column definition matching ${colPattern.source}.`);
+    }
+  }
+
+  const lotCheckStmt = statements.find((stmt) =>
+    new RegExp(
+      `ALTER\\s+TABLE\\s+${lotTblRe}\\s+ADD\\s+CONSTRAINT\\s+"?cannabis_lot_qap_release_and_pcp_check"?\\s+CHECK\\s*\\(`,
+      'i',
+    ).test(stmt),
+  );
+  if (!lotCheckStmt) {
+    errors.push(
+      'Missing CHECK constraint "cannabis_lot_qap_release_and_pcp_check" on "cannabis"."CannabisLot".',
+    );
+  } else {
+    if (!/"pathogenStatus"\s*<>\s*'QUARANTINED_POSITIVE'/i.test(lotCheckStmt)) {
+      errors.push(
+        '"cannabis_lot_qap_release_and_pcp_check" must forbid qapReleasedAt when pathogenStatus = QUARANTINED_POSITIVE.',
+      );
+    }
+    if (
+      !/"lotStage"\s+IN\s*\(\s*'MOTHER_PLANT'\s*,\s*'CLONE_TRAY'\s*,\s*'VEGETATIVE_BATCH'\s*\)/i.test(
+        lotCheckStmt,
+      )
+    ) {
+      errors.push(
+        '"cannabis_lot_qap_release_and_pcp_check" must restrict VEGETATIVE_PLANTS_OR_SEEDS strictly to vegetative lotStage values.',
+      );
+    }
+    if (
+      !/'CANNABIS_EXTRACT'\s*,\s*'CANNABIS_TOPICAL'\s*,\s*'EDIBLE_CANNABIS'/i.test(
+        lotCheckStmt,
+      ) ||
+      !/"nncpNoticeId"/i.test(lotCheckStmt) ||
+      !/"nncpSubmittedAt"/i.test(lotCheckStmt) ||
+      !/"pcpDocumentStorageKey"/i.test(lotCheckStmt)
+    ) {
+      errors.push(
+        '"cannabis_lot_qap_release_and_pcp_check" must enforce non-empty nncpNoticeId, nncpSubmittedAt, and pcpDocumentStorageKey on released extract/topical/edible lots.',
+      );
+    }
+  }
+
+  const revokeFn = extractFunctionBlock(
+    sql,
+    'cannabis',
+    'revoke_qap_release_on_compliance_hold',
+  );
+  if (
+    !revokeFn ||
+    !/SET\s+search_path\s*=\s*''/i.test(revokeFn) ||
+    !/NEW\."qapReleasedByUserId"\s+IS\s+NOT\s+DISTINCT\s+FROM\s+OLD\."qapReleasedByUserId"/i.test(
+      revokeFn,
+    ) ||
+    !/NEW\."qapReleasedAt"\s+IS\s+NOT\s+DISTINCT\s+FROM\s+OLD\."qapReleasedAt"/i.test(
+      revokeFn,
+    )
+  ) {
+    errors.push(
+      'Missing "cannabis"."revoke_qap_release_on_compliance_hold"() with SET search_path = "" and IS NOT DISTINCT FROM release-pair guard.',
+    );
+  }
+
+  if (
+    !statements.some((stmt) =>
+      /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+"?cannabis"?\."?revoke_qap_release_on_compliance_hold"?\s*\(\s*\)\s+FROM\s+PUBLIC\b/i.test(
+        stmt,
+      ),
+    )
+  ) {
+    errors.push(
+      'Must REVOKE ALL ON FUNCTION "cannabis"."revoke_qap_release_on_compliance_hold"() FROM PUBLIC.',
+    );
+  }
+
+  if (
+    !statements.some((stmt) =>
+      new RegExp(
+        `CREATE\\s+TRIGGER\\s+"?revoke_qap_release_on_compliance_hold"?\\s+BEFORE\\s+UPDATE\\s+ON\\s+${lotTblRe}[\\s\\S]*?\\bEXECUTE\\s+(?:FUNCTION|PROCEDURE)\\s+"?cannabis"?\\."?revoke_qap_release_on_compliance_hold"?\\s*\\(`,
+        'i',
+      ).test(stmt),
+    )
+  ) {
+    errors.push(
+      'Missing BEFORE UPDATE trigger "revoke_qap_release_on_compliance_hold" on "cannabis"."CannabisLot".',
+    );
+  }
+
   return {
     ok: errors.length === 0,
     errors,
@@ -1879,7 +2174,7 @@ export async function validateLiveDatabaseCatalog(
     }
   }
 
-  for (const spec of EXPECTED_TABLES) {
+  for (const spec of [...EXPECTED_TABLES, ...EXPECTED_INCREMENTAL_TABLES]) {
     const fq = `"${spec.schema}"."${spec.table}"`;
     const row = tableRows.find(
       (t) => t.schemaName === spec.schema && t.tableName === spec.table,
@@ -2018,7 +2313,10 @@ export async function validateLiveDatabaseCatalog(
       AND cn.nspname IN ('shared', 'salvage', 'cannabis')
   `;
 
-  for (const fk of EXPECTED_COMPOSITE_TENANT_FKS) {
+  for (const fk of [
+    ...EXPECTED_COMPOSITE_TENANT_FKS,
+    ...EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS,
+  ]) {
     const found = fkRows.some(
       (r) =>
         r.childSchema === fk.schema &&
@@ -2145,7 +2443,7 @@ export async function validateLiveDatabaseCatalog(
       AND n.nspname IN ('shared', 'salvage', 'cannabis')
   `;
 
-  for (const trig of EXPECTED_TRIGGERS) {
+  for (const trig of [...EXPECTED_TRIGGERS, ...EXPECTED_INCREMENTAL_TRIGGERS]) {
     const row = trigRows.find(
       (r) =>
         r.schemaName === trig.schema &&
