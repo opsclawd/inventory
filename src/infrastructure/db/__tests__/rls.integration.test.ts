@@ -40,6 +40,7 @@ import {
   IngestEdgeWebhookUseCase,
 } from '@/modules/facility-os';
 import { createPrismaAuthRepository } from '@/modules/shared-ops/auth/auth-context';
+import { handleHealthGet } from '@/modules/shared-ops/health/health-route.handler';
 import { PHASE1A_SEED_IDS } from '../../../../prisma/seed';
 
 function requirePostgresUrl(envName: 'TEST_DATABASE_URL' | 'DIRECT_URL'): string {
@@ -2272,5 +2273,22 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
         }),
       ),
     ).rejects.toThrow();
+  });
+
+  it('15. Issue #18: GET /api/health executes bare SELECT 1 as erp_app_user without setting tenant GUCs or touching tenant tables', async () => {
+    const res = await handleHealthGet({ prisma: singleConnRuntimePrisma });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store, max-age=0');
+    expect(await res.json()).toEqual({ status: 'ok', db: 'connected' });
+
+    const gucCheck = await singleConnRuntimePrisma.$queryRaw<
+      Array<{ currentUser: string; orgId: string | null }>
+    >`
+      SELECT
+        current_user::text AS "currentUser",
+        "shared"."current_org_id"()::text AS "orgId"
+    `;
+    expect(gucCheck[0]?.currentUser).toBe('erp_app_user');
+    expect(gucCheck[0]?.orgId).toBeNull();
   });
 });
