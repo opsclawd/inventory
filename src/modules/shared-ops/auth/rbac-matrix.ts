@@ -8,6 +8,7 @@ export const ALL_USER_ROLES = [
   UserRole.OVERSEAS_B2B_BUYER,
   UserRole.CANNABIS_QAP_COMPLIANCE,
   UserRole.NURSERY_CULTIVATION_TECH,
+  UserRole.EDGE_GATEWAY,
 ] as const;
 
 export const ALL_ORGANIZATION_TYPES = [
@@ -46,6 +47,10 @@ export const ROLE_ALLOWED_ORGANIZATION_TYPES: Readonly<
     OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
   ],
   [UserRole.NURSERY_CULTIVATION_TECH]: [
+    OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+  ],
+  [UserRole.EDGE_GATEWAY]: [
+    OrganizationType.SALVAGE_AND_EXPORT,
     OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
   ],
 };
@@ -1401,6 +1406,9 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-03:execute',
     'FR-CAN-03:witness',
   ]),
+
+  // EDGE_GATEWAY tokens/roles are restricted exclusively to /api/edge/* webhook endpoints
+  [UserRole.EDGE_GATEWAY]: freezeSet([]),
 };
 
 export function isKnownCapability(value: unknown): value is CapabilityInput {

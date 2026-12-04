@@ -261,3 +261,19 @@ export {
   type ProductionRunTransitionResult,
   type QapSignOffInput,
 } from './cannabis';
+
+export {
+  DEFAULT_LEAF_TEMP_OFFSET_MILLI_C,
+  FACILITY_TELEMETRY_METRICS,
+  OPERATIONAL_SAFETY_CLAMPS,
+  PHYSICAL_PLAUSIBILITY_BOUNDS,
+  SafetyEnvelopeValidator,
+  calculateLeafVpdMilliKpa,
+  fahrenheitDeltaToMilliC,
+  type CalculateLeafVpdInput,
+  type FacilityTelemetryMetric,
+  type LeafVpdCalculationResult,
+  type MetricBounds,
+  type RollupTelemetryBoundsInput,
+  type SetpointValidationResult,
+} from './facility';

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { UserRole } from '@prisma/client';
 import { cookies } from 'next/headers';
 import {
   ACTIVE_ORGANIZATION_COOKIE_NAME,
@@ -71,6 +72,13 @@ export async function switchOrganizationWorkspace(
 ): Promise<AuthSessionContext> {
   assertTrustedAuthSession(session);
 
+  if (session.role === UserRole.EDGE_GATEWAY) {
+    throw new AuthError(
+      'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      'EDGE_GATEWAY sessions cannot switch organization workspaces.',
+    );
+  }
+
   const normalizedTargetOrgId = assertValidUuid(
     targetOrganizationId,
     'targetOrganizationId',
@@ -116,6 +124,13 @@ export async function switchOrganizationWorkspace(
     throw new AuthError(
       'MEMBERSHIP_REVOKED_OR_INACTIVE',
       'Target organization membership is revoked, inactive, or unauthorized.',
+    );
+  }
+
+  if (targetMembership.role === UserRole.EDGE_GATEWAY) {
+    throw new AuthError(
+      'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      'Cannot switch into an EDGE_GATEWAY service membership.',
     );
   }
 
@@ -178,6 +193,13 @@ export async function deactivateOrganizationMembership(
 ): Promise<MembershipTransitionResult> {
   assertTrustedAuthSession(session);
 
+  if (session.role === UserRole.EDGE_GATEWAY) {
+    throw new AuthError(
+      'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      'EDGE_GATEWAY sessions cannot manage organization memberships.',
+    );
+  }
+
   const normalizedMembershipId = assertValidUuid(
     membershipId,
     'membershipId',
@@ -217,6 +239,13 @@ export async function reactivateOrganizationMembership(
   deps: MembershipLifecycleDeps = {},
 ): Promise<MembershipTransitionResult> {
   assertTrustedAuthSession(session);
+
+  if (session.role === UserRole.EDGE_GATEWAY) {
+    throw new AuthError(
+      'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      'EDGE_GATEWAY sessions cannot manage organization memberships.',
+    );
+  }
 
   const normalizedMembershipId = assertValidUuid(
     membershipId,

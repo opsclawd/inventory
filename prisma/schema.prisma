@@ -3,7 +3,7 @@ datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL") // Supavisor transaction pooler (:6543?pgbouncer=true) connecting as erp_app_user (NOBYPASSRLS)
   directUrl = env("DIRECT_URL")   // Direct PostgreSQL (:5432) used strictly for Prisma DDL migrations
-  schemas   = ["shared", "salvage", "cannabis"]
+  schemas   = ["shared", "salvage", "cannabis", "facility"]
 }
 
 generator client {
@@ -30,6 +30,7 @@ enum UserRole {
   OVERSEAS_B2B_BUYER
   CANNABIS_QAP_COMPLIANCE
   NURSERY_CULTIVATION_TECH
+  EDGE_GATEWAY
 
   @@schema("shared")
 }
@@ -164,6 +165,11 @@ model Organization {
   cannabisDestructionLogs     CannabisDestructionLog[]
   canonicalInventoryEvents    CanonicalInventoryEvent[]
   labCoaRecords               LabCoaRecord[]
+  facilityDevices             FacilityDevice[]
+  facilityAlertRules          FacilityAlertRule[]
+  facilityAlertIncidents      FacilityAlertIncident[]
+  facilityTelemetryRollups    FacilityTelemetryRollup[]
+  facilityEdgeTokens          FacilityEdgeToken[]
 
   @@schema("shared")
 }
@@ -226,9 +232,11 @@ model OrganizationMembership {
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
-  recipientExpenses    Expense[]             @relation("ExpenseRecipientMembership")
-  custodyHeldExpenses  Expense[]             @relation("ExpenseCustodyHolderMembership")
-  custodyHeldTransfers CashCustodyTransfer[] @relation("TransferCustodyHolderMembership")
+  recipientExpenses                  Expense[]               @relation("ExpenseRecipientMembership")
+  custodyHeldExpenses                Expense[]               @relation("ExpenseCustodyHolderMembership")
+  custodyHeldTransfers               CashCustodyTransfer[]   @relation("TransferCustodyHolderMembership")
+  acknowledgedFacilityAlertIncidents FacilityAlertIncident[] @relation("IncidentAcknowledgedByMembership")
+  facilityEdgeTokens                 FacilityEdgeToken[]     @relation("EdgeTokenServiceMembership")
 
   @@unique([organizationId, id])
   @@unique([organizationId, userId])
@@ -254,9 +262,14 @@ model StorageLocation {
   maxWeightKg                   Decimal                   @default(150.0) @db.Decimal(6, 2)
   createdAt                     DateTime                  @default(now())
 
-  parts          Part[]
-  vehicles       Vehicle[]
-  cannabisLots   CannabisLot[]
+  parts                    Part[]
+  vehicles                 Vehicle[]
+  cannabisLots             CannabisLot[]
+  facilityDevices          FacilityDevice[]
+  facilityAlertRules       FacilityAlertRule[]
+  facilityAlertIncidents   FacilityAlertIncident[]
+  facilityTelemetryRollups FacilityTelemetryRollup[]
+  facilityEdgeTokens       FacilityEdgeToken[]       @relation("EdgeTokenSiteLocation")
 
   @@unique([organizationId, id])
   @@index([organizationId, siteCode, zoneCode])
@@ -1285,8 +1298,9 @@ model CannabisLot {
   destructionLogs         CannabisDestructionLog[]
   canonicalEvents         CanonicalInventoryEvent[]
   labCoaRecords           LabCoaRecord[]
-  custodyHistory          CustodyEvent[]
-  expenses                Expense[]
+  custodyHistory           CustodyEvent[]
+  expenses                 Expense[]
+  facilityTelemetryRollups FacilityTelemetryRollup[]
 
   @@unique([organizationId, id])
   @@index([organizationId, lotStage])
@@ -1466,4 +1480,191 @@ model LabCoaRecord {
   @@unique([organizationId, id])
   @@index([organizationId, cannabisLotId, testedAt, createdAt, id])
   @@schema("cannabis")
+}
+
+// ============================================================================
+// 4. FACILITY OS TELEMETRY & ALERTING SEAM (@@schema("facility"))
+// ============================================================================
+
+enum FacilityDeviceType {
+  CLIMATE_SENSOR
+  LEAK_SENSOR
+  SUBSTRATE_PROBE
+  VALVE_CONTROLLER
+  PLC_GATEWAY
+
+  @@schema("facility")
+}
+
+enum FacilityDeviceProtocol {
+  LORAWAN_MQTT
+  MODBUS_TCP
+  HTTP_REST
+
+  @@schema("facility")
+}
+
+enum FacilityDeviceStatus {
+  ACTIVE
+  OFFLINE
+  MAINTENANCE
+  DECOMMISSIONED
+
+  @@schema("facility")
+}
+
+enum FacilityAlertMetric {
+  TEMP_C
+  RH_PCT
+  LEAF_VPD_KPA
+  CO2_PPM
+  LEAK_DETECTED
+  VWC_PCT
+
+  @@schema("facility")
+}
+
+enum FacilityAlertConditionWindow {
+  ALWAYS
+  LIGHTS_ON
+  LIGHTS_OFF
+
+  @@schema("facility")
+}
+
+enum FacilityAlertSeverity {
+  WARN
+  CRITICAL
+
+  @@schema("facility")
+}
+
+model FacilityDevice {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  organizationId        String                 @db.Uuid
+  organization          Organization           @relation(fields: [organizationId], references: [id])
+  storageLocationId     String                 @db.Uuid
+  storageLocation       StorageLocation        @relation(fields: [organizationId, storageLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  deviceType            FacilityDeviceType
+  protocol              FacilityDeviceProtocol
+  externalDeviceId      String
+  displayName           String?
+  calibrationOffsetJson Json?
+  heartbeatTimeoutSec   Int                    @default(300)
+  status                FacilityDeviceStatus   @default(ACTIVE)
+  lastSeenAt            DateTime?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  alertIncidents        FacilityAlertIncident[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, externalDeviceId])
+  @@index([organizationId, storageLocationId])
+  @@index([organizationId, status])
+  @@schema("facility")
+}
+
+model FacilityAlertRule {
+  id                String                       @id @default(uuid()) @db.Uuid
+  organizationId    String                       @db.Uuid
+  organization      Organization                 @relation(fields: [organizationId], references: [id])
+  storageLocationId String                       @db.Uuid
+  storageLocation   StorageLocation              @relation(fields: [organizationId, storageLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  name              String
+  metric            FacilityAlertMetric
+  conditionWindow   FacilityAlertConditionWindow @default(ALWAYS)
+  minMilli          Int?
+  maxMilli          Int?
+  sustainedSec      Int                          @default(60)
+  severity          FacilityAlertSeverity        @default(WARN)
+  isEnabled         Boolean                      @default(true)
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
+
+  incidents         FacilityAlertIncident[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, storageLocationId, metric])
+  @@index([organizationId, isEnabled])
+  @@schema("facility")
+}
+
+// Append-only alarm incident audit trail (column-restricted acknowledgement/resolution only; zero DELETE/TRUNCATE)
+model FacilityAlertIncident {
+  id                         String                  @id @default(uuid()) @db.Uuid
+  organizationId             String                  @db.Uuid
+  organization               Organization            @relation(fields: [organizationId], references: [id])
+  alertRuleId                String                  @db.Uuid
+  alertRule                  FacilityAlertRule       @relation(fields: [organizationId, alertRuleId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  deviceId                   String                  @db.Uuid
+  device                     FacilityDevice          @relation(fields: [organizationId, deviceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  storageLocationId          String                  @db.Uuid
+  storageLocation            StorageLocation         @relation(fields: [organizationId, storageLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  idempotencyKey             String
+  triggeredAt                DateTime
+  peakValueMilli             Int
+  acknowledgedByUserId       String?                 @db.Uuid
+  acknowledgedByMembership   OrganizationMembership? @relation("IncidentAcknowledgedByMembership", fields: [organizationId, acknowledgedByUserId], references: [organizationId, userId], onDelete: Restrict, onUpdate: Cascade)
+  resolvedAt                 DateTime?
+  notes                      String?
+  createdAt                  DateTime                @default(now())
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, storageLocationId, triggeredAt])
+  @@index([organizationId, resolvedAt])
+  @@index([organizationId, acknowledgedByUserId])
+  @@schema("facility")
+}
+
+// Append-only environmental rollup table aligned with StorageLocation and optional CannabisLot
+model FacilityTelemetryRollup {
+  id                     String          @id @default(uuid()) @db.Uuid
+  organizationId         String          @db.Uuid
+  organization           Organization    @relation(fields: [organizationId], references: [id])
+  storageLocationId      String          @db.Uuid
+  storageLocation        StorageLocation @relation(fields: [organizationId, storageLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  cannabisLotId          String?         @db.Uuid
+  cannabisLot            CannabisLot?    @relation(fields: [organizationId, cannabisLotId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  blueprintVersionId     String?         @db.Uuid // Reserved stub column for Phase 2 cultivation blueprints
+  idempotencyKey         String?
+  periodStart            DateTime
+  periodEnd              DateTime
+  avgTempMilliC          Int
+  maxLightsOffRhMilliPct Int?
+  avgLeafVpdMilliKpa     Int
+  avgCo2Ppm              Int?
+  excursionCount         Int             @default(0)
+  totalWhConsumed        Int?
+  createdAt              DateTime        @default(now())
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, storageLocationId, periodStart, periodEnd])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, cannabisLotId, periodStart])
+  @@index([organizationId, periodStart])
+  @@schema("facility")
+}
+
+model FacilityEdgeToken {
+  id                String                 @id @default(uuid()) @db.Uuid
+  organizationId    String                 @db.Uuid
+  organization      Organization           @relation(fields: [organizationId], references: [id])
+  siteLocationId    String                 @db.Uuid
+  siteLocation      StorageLocation        @relation("EdgeTokenSiteLocation", fields: [organizationId, siteLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  serviceUserId     String                 @db.Uuid
+  serviceMembership OrganizationMembership @relation("EdgeTokenServiceMembership", fields: [organizationId, serviceUserId], references: [organizationId, userId], onDelete: Restrict, onUpdate: Cascade)
+  tokenHash         String                 @unique
+  label             String
+  expiresAt         DateTime?
+  revokedAt         DateTime?
+  lastUsedAt        DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  @@unique([organizationId, id])
+  @@index([organizationId, siteLocationId])
+  @@index([organizationId, serviceUserId])
+  @@schema("facility")
 }
