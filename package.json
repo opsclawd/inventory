@@ -7,6 +7,9 @@
     "node": ">=22.0.0 <23.0.0"
   },
   "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:db:rls": "VITEST_INCLUDE_RLS=1 vitest run src/infrastructure/db/__tests__/rls.integration.test.ts",

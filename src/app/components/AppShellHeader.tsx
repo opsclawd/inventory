@@ -1,0 +1,161 @@
+import React from 'react';
+import Link from 'next/link';
+import type { AuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
+import { OrganizationWorkspaceSwitcher } from './OrganizationWorkspaceSwitcher';
+
+export interface AppShellHeaderProps {
+  readonly session: AuthSessionContext | null;
+}
+
+/**
+ * Gloved-friendly WCAG 2.2 AA navigation header (`>= 56x56 px` touch targets)
+ * rendering the workspace switcher only when `session.activeMemberships.length > 1`.
+ */
+export function AppShellHeader({
+  session,
+}: AppShellHeaderProps): React.ReactElement {
+  const activeMembership = session
+    ? session.activeMemberships.find(
+        (m) =>
+          m.organizationId.toLowerCase() ===
+          session.activeOrganizationId.toLowerCase(),
+      )
+    : undefined;
+
+  return (
+    <header
+      data-testid="app-shell-header"
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        padding: '12px 20px',
+        backgroundColor: '#0F172A',
+        color: '#FFFFFF',
+        borderBottom: '3px solid #334155',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '12px',
+        }}
+      >
+        <Link
+          href="/"
+          data-testid="app-shell-home-link"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '56px',
+            minWidth: '56px',
+            padding: '0 16px',
+            backgroundColor: '#1E293B',
+            color: '#FFFFFF',
+            border: '2px solid #64748B',
+            borderRadius: '8px',
+            fontSize: '16px',
+            fontWeight: 800,
+            textDecoration: 'none',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          Ops ERP Home
+        </Link>
+
+        {session && session.activeMemberships.length > 1 ? (
+          <OrganizationWorkspaceSwitcher session={session} />
+        ) : null}
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '12px',
+        }}
+      >
+        {session ? (
+          <>
+            <div
+              data-testid="active-workspace-badge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                minHeight: '56px',
+                padding: '0 14px',
+                backgroundColor: '#1E293B',
+                color: '#F8FAFC',
+                border: '1px solid #475569',
+                borderRadius: '8px',
+                fontSize: '14px',
+                fontWeight: 700,
+              }}
+            >
+              <span>
+                Workspace:{' '}
+                {activeMembership?.organizationName ??
+                  session.activeOrganizationId}{' '}
+                • Role: {session.role}
+              </span>
+            </div>
+
+            <form action="/api/auth/logout" method="POST">
+              <button
+                type="submit"
+                data-testid="app-shell-logout-button"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: '56px',
+                  minWidth: '56px',
+                  padding: '0 18px',
+                  backgroundColor: '#991B1B',
+                  color: '#FFFFFF',
+                  border: '2px solid #FCA5A5',
+                  borderRadius: '8px',
+                  fontSize: '15px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Sign Out
+              </button>
+            </form>
+          </>
+        ) : (
+          <Link
+            href="/login"
+            data-testid="app-shell-login-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '56px',
+              minWidth: '56px',
+              padding: '0 18px',
+              backgroundColor: '#1D4ED8',
+              color: '#FFFFFF',
+              border: '2px solid #93C5FD',
+              borderRadius: '8px',
+              fontSize: '15px',
+              fontWeight: 800,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Sign In
+          </Link>
+        )}
+      </div>
+    </header>
+  );
+}
