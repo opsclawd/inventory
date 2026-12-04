@@ -812,3 +812,21 @@ export interface IAccountingGlPort {
     settlementBatchId: string,
   ): Promise<{ externalGlJournalId: string }>;
 }
+
+export {
+  ReadOnlyNoOpAdapter,
+  type DispatchFacilityAlertInput,
+  type DispatchFacilityAlertResult,
+  type EdgeControlCommand,
+  type EdgeControlDecision,
+  type FacilityMetric,
+  type FacilitySeverity,
+  type FacilityAlertIncidentView,
+  type FacilityTelemetryRollupView,
+  type IAlertDispatchPort,
+  type IEdgeControlPort,
+  type ITelemetryQueryPort,
+  type ListAlertIncidentsForLocationQuery,
+  type ListTelemetryRollupsForLocationQuery,
+  type ListTelemetryRollupsForLotQuery,
+} from './telemetry-and-edge.port';

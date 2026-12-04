@@ -16,6 +16,7 @@ export type AuthErrorCode =
   | 'MFA_ENROLLMENT_REQUIRED'
   | 'MFA_AAL2_REQUIRED'
   | 'LAST_ACTIVE_CFO_PROTECTED'
+  | 'EDGE_GATEWAY_ROUTE_FORBIDDEN'
   | 'AUTH_CONFIGURATION_ERROR';
 
 export type AuthErrorStatus = 400 | 401 | 403 | 422 | 500;
@@ -30,6 +31,7 @@ const AUTH_ERROR_STATUS_BY_CODE: Readonly<Record<AuthErrorCode, AuthErrorStatus>
     MFA_ENROLLMENT_REQUIRED: 403,
     MFA_AAL2_REQUIRED: 403,
     LAST_ACTIVE_CFO_PROTECTED: 422,
+    EDGE_GATEWAY_ROUTE_FORBIDDEN: 403,
     AUTH_CONFIGURATION_ERROR: 500,
   };
 
@@ -203,6 +205,7 @@ export interface MembershipTransitionResult {
 
 export interface AuthRepository {
   findActiveUserBootstrap(userId: string): Promise<BootstrapUserRecord | null>;
+  hasEdgeTokenHash?(tokenHash: string): Promise<boolean>;
   recordWorkspaceSwitch(input: WorkspaceSwitchRepoInput): Promise<void>;
   deactivateOrganizationMembership(
     input: DeactivateMembershipRepoInput,

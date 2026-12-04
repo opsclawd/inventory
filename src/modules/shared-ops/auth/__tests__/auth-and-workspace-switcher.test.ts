@@ -841,6 +841,21 @@ describe('Issue #4: Multi-Tenant Auth Context, 7-Role RBAC & Organization Worksp
           'FR-INT-02:create',
         ],
       },
+      [UserRole.EDGE_GATEWAY]: {
+        orgType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+        allowed: [],
+        denied: [
+          'FR-DEAL-01:read',
+          'FR-INT-01:read',
+          'FR-EXP-01:read',
+          'FR-CHK-01:execute-cad-only',
+          'FR-CAN-01:create',
+          'FR-CAN-02:execute-run',
+          'FR-CAN-03:execute',
+          'FR-CAN-04:export',
+          'AUTH-MEMBERSHIP:deactivate',
+        ],
+      },
     };
 
     it('verifies all 7 roles against expected allowed and denied capabilities', () => {
@@ -1036,6 +1051,122 @@ describe('Issue #4: Multi-Tenant Auth Context, 7-Role RBAC & Organization Worksp
       ).toThrowError(
         expect.objectContaining({ status: 401, code: 'UNAUTHENTICATED' }),
       );
+    });
+
+    it('rejects EDGE_GATEWAY tokens, bootstrap records, and workspace switches with 403 EDGE_GATEWAY_ROUTE_FORBIDDEN', async () => {
+      const repo = store.toRepository();
+      hoistedMocks.cookiesMock.mockResolvedValue(createMockCookieStore());
+
+      // 1. Prefixed edge token on non-/api/edge/* SSR resolver fails closed even with empty env
+      hoistedMocks.headersMock.mockResolvedValue(
+        new Headers({ Authorization: 'Bearer fos_edge_deadbeef0123456789' }),
+      );
+      await expect(
+        resolveAuthSessionContext({ repository: repo, env: {} }),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: 'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      });
+
+      // 2. Non-prefixed registered edge token detected via AuthRepository.hasEdgeTokenHash -> 403 even with empty env
+      hoistedMocks.headersMock.mockResolvedValue(
+        new Headers({ Authorization: 'Bearer custom-opaque-edge-secret' }),
+      );
+      await expect(
+        resolveAuthSessionContext({
+          repository: {
+            ...repo,
+            hasEdgeTokenHash: async () => true,
+          },
+          env: {},
+        }),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: 'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      });
+
+      // 3. Human session whose selected membership role is EDGE_GATEWAY fails closed on non-/api/edge/*
+      const edgeUserId = randomUUID();
+      const edgeMembershipId = randomUUID();
+      store.users.set(edgeUserId, {
+        id: edgeUserId,
+        isActive: true,
+        mfaEnrolled: false,
+      });
+      store.memberships.set(edgeMembershipId, {
+        id: edgeMembershipId,
+        organizationId: PHASE1A_SEED_IDS.orgs.ORG_CANNABIS_NURSERY_PROC,
+        userId: edgeUserId,
+        role: UserRole.EDGE_GATEWAY,
+        isDefaultWorkspace: true,
+        isActive: true,
+        deactivatedAt: null,
+        deactivatedById: null,
+        revocationReason: null,
+      });
+      hoistedMocks.headersMock.mockResolvedValue(new Headers());
+      await expect(
+        resolveAuthSessionContext({
+          repository: repo,
+          env: {
+            NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+            NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_key',
+          },
+          supabaseClientFactory: () => ({
+            auth: {
+              getUser: async () => ({
+                data: { user: { id: edgeUserId } },
+                error: null,
+              }),
+              getClaims: async () => ({
+                data: {
+                  claims: {
+                    sub: edgeUserId,
+                    aal: 'aal1',
+                    exp: Math.floor(Date.now() / 1000) + 3600,
+                  },
+                },
+                error: null,
+              }),
+            },
+          }),
+        }),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: 'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      });
+
+      // 4. Dual-membership human session cannot switch into a target EDGE_GATEWAY membership (and never calls recordWorkspaceSwitch)
+      const cfoSalvage = await resolveTestHeaderAuthContext(
+        {
+          'x-test-user-id': PHASE1A_SEED_IDS.users.architectCfo,
+          'x-test-org-id': PHASE1A_SEED_IDS.orgs.ORG_SALVAGE_EXPORT,
+          'x-test-aal': 'aal2',
+        },
+        { repository: repo },
+      );
+      store.memberships.set(PHASE1A_SEED_IDS.memberships.cfoCannabis, {
+        ...store.memberships.get(PHASE1A_SEED_IDS.memberships.cfoCannabis)!,
+        role: UserRole.EDGE_GATEWAY,
+      });
+      const recordSwitchSpy = vi.fn(repo.recordWorkspaceSwitch);
+      await expect(
+        switchOrganizationWorkspace(
+          cfoSalvage,
+          PHASE1A_SEED_IDS.orgs.ORG_CANNABIS_NURSERY_PROC,
+          {
+            repository: {
+              ...repo,
+              recordWorkspaceSwitch: recordSwitchSpy,
+            },
+            cookieWriter: { setActiveOrganization: async () => undefined },
+          },
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+        code: 'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      });
+      expect(recordSwitchSpy).not.toHaveBeenCalled();
     });
   });
 
