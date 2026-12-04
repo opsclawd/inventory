@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto';
 import { createServerClient, type CookieMethodsServer } from '@supabase/ssr';
-import type { OrganizationType, PrismaClient, UserRole } from '@prisma/client';
+import {
+  UserRole,
+  type OrganizationType,
+  type PrismaClient,
+} from '@prisma/client';
 import { cookies, headers } from 'next/headers';
 import {
   TenantContextError,
@@ -241,6 +246,22 @@ export function createPrismaAuthRepository(options?: {
         }
         throw error;
       }
+    },
+
+    async hasEdgeTokenHash(tokenHash: string): Promise<boolean> {
+      if (
+        typeof tokenHash !== 'string' ||
+        !/^[0-9a-f]{64}$/i.test(tokenHash)
+      ) {
+        return false;
+      }
+      const normalizedHash = tokenHash.toLowerCase();
+      const prismaClient = await resolveRuntimePrisma(explicitPrisma);
+      const rows = await prismaClient.$queryRaw<Array<{ tokenId: string }>>`
+        SELECT "tokenId"::text AS "tokenId"
+        FROM "facility"."resolve_edge_token_by_hash"(${normalizedHash})
+      `;
+      return rows.length > 0;
     },
 
     async recordWorkspaceSwitch(
@@ -826,6 +847,13 @@ export function resolveSessionFromBootstrapRecord(params: {
     );
   }
 
+  if (selectedMembership.role === UserRole.EDGE_GATEWAY) {
+    throw new AuthError(
+      'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      'EDGE_GATEWAY service accounts are restricted to /api/edge/* routes.',
+    );
+  }
+
   if (
     !isRoleAllowedInOrganizationType(
       selectedMembership.role,
@@ -868,6 +896,42 @@ export async function resolveAuthSessionContext(
   options: ResolveAuthSessionOptions = {},
 ): Promise<AuthSessionContext> {
   const env = options.env ?? process.env;
+  const headerList = await headers();
+  const rawAuthHeader =
+    headerList && typeof headerList.get === 'function'
+      ? headerList.get('authorization')
+      : null;
+
+  const bearerMatch = /^\s*Bearer\s+(\S+)\s*$/i.exec(rawAuthHeader ?? '');
+  if (bearerMatch) {
+    const bearerToken = bearerMatch[1]!;
+    if (bearerToken.startsWith('fos_edge_')) {
+      throw new AuthError(
+        'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+        'EDGE_GATEWAY tokens are restricted to /api/edge/* routes.',
+      );
+    }
+    const tokenHash = createHash('sha256')
+      .update(bearerToken, 'utf8')
+      .digest('hex');
+    const edgeLookupRepo = options.repository?.hasEdgeTokenHash
+      ? options.repository
+      : !options.repository &&
+          typeof env.DATABASE_URL === 'string' &&
+          env.DATABASE_URL.trim().length > 0
+        ? createPrismaAuthRepository()
+        : null;
+    if (edgeLookupRepo?.hasEdgeTokenHash) {
+      const isEdgeToken = await edgeLookupRepo.hasEdgeTokenHash(tokenHash);
+      if (isEdgeToken) {
+        throw new AuthError(
+          'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+          'EDGE_GATEWAY tokens are restricted to /api/edge/* routes.',
+        );
+      }
+    }
+  }
+
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL ?? env.SUPABASE_URL;
   const supabaseAnonKey =
     env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
@@ -886,8 +950,6 @@ export async function resolveAuthSessionContext(
   }
 
   const cookieStore = await cookies();
-  const headerList = await headers();
-  void headerList;
 
   const isMutationContext = options.isMutationContext === true;
 
@@ -1008,6 +1070,13 @@ export function assertCapability(
   capabilityInput: CapabilityInput,
 ): void {
   assertTrustedAuthSession(session);
+
+  if (session.role === UserRole.EDGE_GATEWAY) {
+    throw new AuthError(
+      'EDGE_GATEWAY_ROUTE_FORBIDDEN',
+      'EDGE_GATEWAY sessions are restricted to /api/edge/* routes.',
+    );
+  }
 
   const resolvedId = resolveCapabilityId(capabilityInput);
   if (!resolvedId) {

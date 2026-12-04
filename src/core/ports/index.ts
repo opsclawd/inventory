@@ -27,7 +27,36 @@ const nonNegativeSafeInt = z
   .int()
   .min(0)
   .max(Number.MAX_SAFE_INTEGER);
+const positiveSafeInt = z
+  .number()
+  .int()
+  .min(1)
+  .max(Number.MAX_SAFE_INTEGER);
 const basisPointsInt = z.number().int().min(0).max(10_000);
+
+const ISO_CALENDAR_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidIsoCalendarDateString(value: string): boolean {
+  if (!ISO_CALENDAR_DATE_RE.test(value)) {
+    return false;
+  }
+  const [yearStr, monthStr, dayStr] = value.split('-');
+  const year = Number.parseInt(yearStr ?? '', 10);
+  const month = Number.parseInt(monthStr ?? '', 10);
+  const day = Number.parseInt(dayStr ?? '', 10);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+const isoCalendarDateString = z
+  .string()
+  .refine(isValidIsoCalendarDateString, {
+    message: 'Must be a valid YYYY-MM-DD calendar date.',
+  });
 
 const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -286,6 +315,75 @@ export const CompensationRulesSchema = z
   })
   .strict();
 
+export const CannabisScoreboardRoomPolicySchema = z
+  .object({
+    displayName: z.string().min(1).optional(),
+    fixtureCount: positiveSafeInt,
+    canopySqFt: finitePositiveNumber.nullable().optional(),
+    plannedCyclesBeforeCutoff: nonNegativeSafeInt.optional(),
+  })
+  .strict();
+
+export type CannabisScoreboardRoomPolicy = z.infer<
+  typeof CannabisScoreboardRoomPolicySchema
+>;
+
+export const CannabisScoreboardGate2TargetsSchema = z
+  .object({
+    minCumulativeDryKg: finiteNonNegativeNumber,
+    minFirstPassMicrobialRateBps: basisPointsInt,
+    maxOperatingCostPerGramCadMinor: nonNegativeSafeInt,
+    minOperatingEbitdaCadMinor: nonNegativeSafeInt,
+    minAvgThcPctBps: basisPointsInt,
+    minGramsPerLight: finiteNonNegativeNumber,
+  })
+  .strict();
+
+export type CannabisScoreboardGate2Targets = z.infer<
+  typeof CannabisScoreboardGate2TargetsSchema
+>;
+
+export const CannabisCommercialScoreboardPolicySchema = z
+  .object({
+    takeoverCutoffDate: isoCalendarDateString,
+    targetCureMoisturePctBps: basisPointsInt,
+    targetCureMoistureToleranceBps: basisPointsInt,
+    buyoutPriceCadMinor: nonNegativeSafeInt,
+    buyoutCreditShareBps: basisPointsInt,
+    assumedWholesalePricePerGramCadMinor: nonNegativeSafeInt,
+    capexExpenseCategories: z.array(z.string().min(1)).min(1),
+    capexDescriptionTags: z.array(z.string().min(1)).min(1),
+    rooms: z.record(safeRecordKeySchema(), CannabisScoreboardRoomPolicySchema),
+    gate2Targets: CannabisScoreboardGate2TargetsSchema,
+  })
+  .strict();
+
+export type CannabisCommercialScoreboardPolicy = z.infer<
+  typeof CannabisCommercialScoreboardPolicySchema
+>;
+
+export const CannabisCommercialScoreboardPolicyOverrideSchema = z
+  .object({
+    takeoverCutoffDate: isoCalendarDateString.optional(),
+    targetCureMoisturePctBps: basisPointsInt.optional(),
+    targetCureMoistureToleranceBps: basisPointsInt.optional(),
+    buyoutPriceCadMinor: nonNegativeSafeInt.optional(),
+    buyoutCreditShareBps: basisPointsInt.optional(),
+    assumedWholesalePricePerGramCadMinor: nonNegativeSafeInt.optional(),
+    capexExpenseCategories: z.array(z.string().min(1)).min(1).optional(),
+    capexDescriptionTags: z.array(z.string().min(1)).min(1).optional(),
+    rooms: z
+      .record(
+        safeRecordKeySchema(),
+        CannabisScoreboardRoomPolicySchema.partial().strict(),
+      )
+      .optional(),
+    gate2Targets: CannabisScoreboardGate2TargetsSchema.partial()
+      .strict()
+      .optional(),
+  })
+  .strict();
+
 export const CannabisComplianceSchema = z
   .object({
     microCultivationMaxCanopySqm: finiteNonNegativeNumber,
@@ -301,6 +399,7 @@ export const CannabisComplianceSchema = z
     crudeToDistillateRefinementYieldMinPct: fractionRate,
     crudeToDistillateRefinementYieldMaxPct: fractionRate,
     maxUnaccountedVarianceAlertPct: fractionRate,
+    commercialScoreboard: CannabisCommercialScoreboardPolicySchema.optional(),
   })
   .strict();
 
@@ -497,7 +596,12 @@ export const PricingAndCompliancePolicyOverrideSchema = z
     domesticSyndication: DomesticSyndicationSchema.partial().strict().optional(),
     siteZoningLimits: SiteZoningLimitsSchema.partial().strict().optional(),
     compensationRules: CompensationRulesSchema.partial().strict().optional(),
-    cannabisCompliance: CannabisComplianceSchema.partial().strict().optional(),
+    cannabisCompliance: CannabisComplianceSchema.extend({
+      commercialScoreboard: CannabisCommercialScoreboardPolicyOverrideSchema,
+    })
+      .partial()
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -708,3 +812,21 @@ export interface IAccountingGlPort {
     settlementBatchId: string,
   ): Promise<{ externalGlJournalId: string }>;
 }
+
+export {
+  ReadOnlyNoOpAdapter,
+  type DispatchFacilityAlertInput,
+  type DispatchFacilityAlertResult,
+  type EdgeControlCommand,
+  type EdgeControlDecision,
+  type FacilityMetric,
+  type FacilitySeverity,
+  type FacilityAlertIncidentView,
+  type FacilityTelemetryRollupView,
+  type IAlertDispatchPort,
+  type IEdgeControlPort,
+  type ITelemetryQueryPort,
+  type ListAlertIncidentsForLocationQuery,
+  type ListTelemetryRollupsForLocationQuery,
+  type ListTelemetryRollupsForLotQuery,
+} from './telemetry-and-edge.port';

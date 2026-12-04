@@ -23,6 +23,10 @@ import {
   EXPECTED_TABLES,
   hasPinnedEmptySearchPath,
   validateIssue10MigrationSql,
+  validateIssue23MigrationSql,
+  validateIssue25MigrationSql,
+  validateIssue26MigrationSql,
+  validateIssue27MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -164,6 +168,171 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(validateIssue10MigrationSql('').ok).toBe(false);
+  });
+
+  it('passes validateIssue23MigrationSql against 0006_cannabis_pathogen_and_canopy/migration.sql', () => {
+    const sql0006 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0006_cannabis_pathogen_and_canopy/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue23MigrationSql(sql0006);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue23MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue23MigrationSql(
+        `${sql0006}\nALTER TABLE "cannabis"."CannabisLot" DISABLE ROW LEVEL SECURITY;\n`,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue25MigrationSql against 0007_cannabis_lab_coa_and_pcp/migration.sql and rejects weakened DDL', () => {
+    const sql0007 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0007_cannabis_lab_coa_and_pcp/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue25MigrationSql(sql0007);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue25MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          'ALTER TABLE "cannabis"."LabCoaRecord" FORCE ROW LEVEL SECURITY;',
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        `${sql0007}\nGRANT UPDATE ON TABLE "cannabis"."LabCoaRecord" TO erp_app_user;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          /AND "pathogenStatus" <> 'QUARANTINED_POSITIVE'/g,
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          /OR "lotStage" IN \('MOTHER_PLANT', 'CLONE_TRAY', 'VEGETATIVE_BATCH'\)/g,
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue25MigrationSql(
+        sql0007.replace(
+          /AND NEW\."qapReleasedByUserId" IS NOT DISTINCT FROM OLD\."qapReleasedByUserId"/g,
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue26MigrationSql against 0008_cannabis_scoreboard_capex_and_photos/migration.sql and rejects weakened DDL', () => {
+    const sql0008 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0008_cannabis_scoreboard_capex_and_photos/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue26MigrationSql(sql0008);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue26MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue26MigrationSql(
+        `${sql0008}\nALTER TABLE "cannabis"."CannabisLot" DISABLE ROW LEVEL SECURITY;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue26MigrationSql(
+        sql0008.replace("'FACILITY_RETROFIT_CAPEX'", "'OTHER_CAPEX'"),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue26MigrationSql(
+        sql0008.replace('"macroPhotoUrls"', '"otherUrls"'),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue27MigrationSql against 0009_facility_os_phase1_seam/migration.sql and rejects weakened DDL', () => {
+    const sql0009 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0009_facility_os_phase1_seam/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue27MigrationSql(sql0009);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue27MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        sql0009.replace(
+          'ALTER TABLE "facility"."FacilityEdgeToken" FORCE ROW LEVEL SECURITY;',
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        `${sql0009}\nGRANT DELETE ON TABLE "facility"."FacilityAlertIncident" TO erp_app_user;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        sql0009.replace('SET search_path = \'\'', 'SET search_path = public'),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        sql0009.replace('AND "shared"."current_user_id"() IS NULL', ''),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        sql0009.replace(
+          /OR \(\s*"shared"\."current_role"\(\) = 'EDGE_GATEWAY'\s+AND "serviceUserId" = "shared"\."current_user_id"\(\)\s*\)/,
+          '',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        sql0009.replace(
+          'edge_gateway_deny_all_lab_coa_record',
+          'removed_policy',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        sql0009.replace(
+          '"shared"."current_role"() IS DISTINCT FROM \'EDGE_GATEWAY\'',
+          '"shared"."current_role"() <> \'EDGE_GATEWAY\'',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue27MigrationSql(
+        `${sql0009}\nCREATE POLICY bad_jwt ON "facility"."FacilityDevice" FOR SELECT USING ((auth.jwt()->>'org_id')::uuid = "organizationId");\n`,
+      ).ok,
+    ).toBe(false);
   });
 
   it('fails closed on empty SQL or comment-only security directives', () => {

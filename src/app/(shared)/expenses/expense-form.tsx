@@ -122,6 +122,7 @@ const CANNABIS_CATEGORIES: readonly ExpenseCategory[] = [
   'LAB_COA_TESTING_FEE',
   'PROCESSING_SOLVENTS_AND_CONSUMABLES',
   'EXCISE_STAMP_AND_DUTY',
+  'FACILITY_RETROFIT_CAPEX',
 ];
 
 const PORT_FEE_CATEGORIES: readonly ExpenseCategory[] = [

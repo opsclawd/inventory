@@ -624,14 +624,34 @@ describe('Barrel Export Smoke Test & Pure Domain Boundary Verification', () => {
     );
     expect(fiu.cddRequired).toBe(false);
 
-    // Dependency boundary audit across all production files in src/core/domain/
+    // Dependency boundary audit across all production files in src/core/domain/ and src/core/domain/cannabis/
     const domainDir = join(__dirname, '..');
+    const cannabisDir = join(domainDir, 'cannabis');
     const entries = readdirSync(domainDir).filter((name) => name.endsWith('.ts'));
     expect(entries.sort()).toEqual([
       'domain-primitives.ts',
       'donor-cost-allocator.ts',
       'fiu-and-salvage-compliance.ts',
       'index.ts',
+      'part-state-machine.ts',
+      'vault-pricing-and-checkout-corridor.ts',
+      'working-capital-and-compensation.ts',
+    ]);
+
+    const cannabisEntries = readdirSync(cannabisDir).filter((name) =>
+      name.endsWith('.ts'),
+    );
+    expect(cannabisEntries.sort()).toEqual([
+      'ctls-and-b300-calculators.ts',
+      'destruction-and-release.ts',
+      'index.ts',
+      'mother-and-canopy.ts',
+      'production-mass-balance.ts',
+    ]);
+
+    const salvageDomainFiles = new Set([
+      'donor-cost-allocator.ts',
+      'fiu-and-salvage-compliance.ts',
       'part-state-machine.ts',
       'vault-pricing-and-checkout-corridor.ts',
       'working-capital-and-compensation.ts',
@@ -647,11 +667,18 @@ describe('Barrel Export Smoke Test & Pure Domain Boundary Verification', () => {
       /react/,
       /Date\.now\(/,
       /Math\.random\(/,
-      /CannabisLot|ProductionRun|ExciseStamp/i,
     ];
 
-    for (const file of entries) {
-      const content = readFileSync(join(domainDir, file), 'utf8');
+    const filesToAudit = [
+      ...entries.map((file) => ({ file, fullPath: join(domainDir, file) })),
+      ...cannabisEntries.map((file) => ({
+        file: `cannabis/${file}`,
+        fullPath: join(cannabisDir, file),
+      })),
+    ];
+
+    for (const { file, fullPath } of filesToAudit) {
+      const content = readFileSync(fullPath, 'utf8');
       // Strip `import type ...` statements before checking `@prisma/client` runtime import
       const withoutTypeImports = content.replace(
         /import\s+type\s+[\s\S]*?from\s+['"][^'"]+['"];?/g,
@@ -662,6 +689,12 @@ describe('Barrel Export Smoke Test & Pure Domain Boundary Verification', () => {
           withoutTypeImports,
           `Boundary violation (${String(pattern)}) in ${file}`,
         ).not.toMatch(pattern);
+      }
+      if (salvageDomainFiles.has(file)) {
+        expect(
+          withoutTypeImports,
+          `Salvage/cannabis domain leakage in ${file}`,
+        ).not.toMatch(/CannabisLot|ProductionRun|ExciseStamp/i);
       }
     }
   });

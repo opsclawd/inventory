@@ -1,5 +1,7 @@
+export type SchemaName = 'shared' | 'salvage' | 'cannabis' | 'facility';
+
 export interface TableSecuritySpec {
-  schema: 'shared' | 'salvage' | 'cannabis';
+  schema: SchemaName;
   table: string;
   requiredPolicies: readonly string[];
   allowedRuntimePrivs: ReadonlyArray<'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE'>;
@@ -11,39 +13,47 @@ export interface TableSecuritySpec {
 }
 
 export interface CompositeTenantFkSpec {
-  schema: 'shared' | 'salvage' | 'cannabis';
+  schema: SchemaName;
   table: string;
   column: string;
-  targetSchema: 'shared' | 'salvage' | 'cannabis';
+  targetSchema: SchemaName;
   targetTable: string;
+  targetColumn?: 'id' | 'userId';
 }
 
 export interface CheckConstraintSpec {
-  schema: 'shared' | 'salvage' | 'cannabis';
+  schema: SchemaName;
   table: string;
   name: string;
 }
 
 export interface PartialUniqueIndexSpec {
-  schema: 'shared' | 'salvage' | 'cannabis';
+  schema: SchemaName;
   table: string;
   name: string;
   predicateToken: string;
 }
 
 export interface TriggerSpec {
-  schema: 'shared' | 'salvage' | 'cannabis';
+  schema: SchemaName;
   table: string;
   triggerName: string;
-  functionSchema: 'shared' | 'salvage' | 'cannabis';
+  functionSchema: SchemaName;
   functionName: string;
   events: ReadonlyArray<'INSERT' | 'UPDATE' | 'DELETE'>;
 }
 
 export interface SecurityDefinerHelperSpec {
-  schema: 'shared';
+  schema: 'shared' | 'facility';
   name: string;
   signatureArgs: string;
+}
+
+export interface RestrictivePolicySpec {
+  schema: SchemaName;
+  table: string;
+  policyName: string;
+  command: 'ALL' | 'INSERT' | 'UPDATE' | 'DELETE';
 }
 
 export interface MigrationManifestValidationResult {
@@ -60,6 +70,8 @@ export interface SqlQueryClient {
 
 export const EXPECTED_SCHEMAS = ['shared', 'salvage', 'cannabis'] as const;
 
+export const EXPECTED_INCREMENTAL_SCHEMAS = ['facility'] as const;
+
 export const EXPECTED_SECURITY_DEFINER_HELPERS: readonly SecurityDefinerHelperSpec[] =
   [
     { schema: 'shared', name: 'current_user_id', signatureArgs: '' },
@@ -74,6 +86,15 @@ export const EXPECTED_SECURITY_DEFINER_HELPERS: readonly SecurityDefinerHelperSp
       schema: 'shared',
       name: 'can_bootstrap_select_org',
       signatureArgs: 'uuid',
+    },
+  ];
+
+export const EXPECTED_INCREMENTAL_SECURITY_DEFINER_HELPERS: readonly SecurityDefinerHelperSpec[] =
+  [
+    {
+      schema: 'facility',
+      name: 'resolve_edge_token_by_hash',
+      signatureArgs: 'text',
     },
   ];
 
@@ -685,6 +706,520 @@ export const EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS: readonly CheckConstraintSpe
       table: 'SaleTransaction',
       name: 'sale_actual_platform_fee_check',
     },
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      name: 'cannabis_lot_canopy_area_non_negative',
+    },
+    {
+      schema: 'cannabis',
+      table: 'LabCoaRecord',
+      name: 'cannabis_lab_coa_bps_and_key_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      name: 'cannabis_lot_qap_release_and_pcp_check',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityDevice',
+      name: 'facility_device_bounds_check',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertRule',
+      name: 'facility_alert_rule_bounds_check',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      name: 'facility_alert_incident_integrity_check',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityTelemetryRollup',
+      name: 'facility_telemetry_rollup_bounds_check',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityEdgeToken',
+      name: 'facility_edge_token_integrity_check',
+    },
+  ];
+
+export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
+  {
+    schema: 'cannabis',
+    table: 'LabCoaRecord',
+    requiredPolicies: ['tenant_isolation_lab_coa_record'],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['UPDATE', 'DELETE', 'TRUNCATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityDevice',
+    requiredPolicies: [
+      'tenant_isolation_facility_device',
+      'edge_gateway_deny_insert_facility_device',
+      'edge_gateway_deny_update_facility_device',
+      'edge_gateway_deny_delete_facility_device',
+    ],
+    allowedRuntimePrivs: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+    forbiddenRuntimePrivs: ['TRUNCATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityAlertRule',
+    requiredPolicies: [
+      'tenant_isolation_facility_alert_rule',
+      'edge_gateway_deny_insert_facility_alert_rule',
+      'edge_gateway_deny_update_facility_alert_rule',
+      'edge_gateway_deny_delete_facility_alert_rule',
+    ],
+    allowedRuntimePrivs: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+    forbiddenRuntimePrivs: ['TRUNCATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityAlertIncident',
+    requiredPolicies: [
+      'tenant_isolation_facility_alert_incident',
+      'edge_gateway_deny_update_facility_alert_incident',
+    ],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['DELETE', 'TRUNCATE'],
+    allowedUpdateColumns: ['acknowledgedByUserId', 'resolvedAt', 'notes'],
+    forbiddenUpdateColumns: [
+      'id',
+      'organizationId',
+      'alertRuleId',
+      'deviceId',
+      'storageLocationId',
+      'idempotencyKey',
+      'triggeredAt',
+      'peakValueMilli',
+      'createdAt',
+    ],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityTelemetryRollup',
+    requiredPolicies: ['tenant_isolation_facility_telemetry_rollup'],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['UPDATE', 'DELETE', 'TRUNCATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityEdgeToken',
+    requiredPolicies: [
+      'tenant_select_facility_edge_token',
+      'tenant_insert_facility_edge_token_cfo',
+      'tenant_update_facility_edge_token',
+    ],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['DELETE', 'TRUNCATE'],
+    allowedUpdateColumns: [
+      'lastUsedAt',
+      'revokedAt',
+      'expiresAt',
+      'label',
+      'updatedAt',
+    ],
+    forbiddenUpdateColumns: [
+      'id',
+      'organizationId',
+      'siteLocationId',
+      'serviceUserId',
+      'tokenHash',
+      'createdAt',
+    ],
+  },
+];
+
+export const EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS: readonly CompositeTenantFkSpec[] =
+  [
+    {
+      schema: 'cannabis',
+      table: 'LabCoaRecord',
+      column: 'cannabisLotId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisLot',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityDevice',
+      column: 'storageLocationId',
+      targetSchema: 'shared',
+      targetTable: 'StorageLocation',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertRule',
+      column: 'storageLocationId',
+      targetSchema: 'shared',
+      targetTable: 'StorageLocation',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      column: 'alertRuleId',
+      targetSchema: 'facility',
+      targetTable: 'FacilityAlertRule',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      column: 'deviceId',
+      targetSchema: 'facility',
+      targetTable: 'FacilityDevice',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      column: 'storageLocationId',
+      targetSchema: 'shared',
+      targetTable: 'StorageLocation',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      column: 'acknowledgedByUserId',
+      targetSchema: 'shared',
+      targetTable: 'OrganizationMembership',
+      targetColumn: 'userId',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityTelemetryRollup',
+      column: 'storageLocationId',
+      targetSchema: 'shared',
+      targetTable: 'StorageLocation',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityTelemetryRollup',
+      column: 'cannabisLotId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisLot',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityEdgeToken',
+      column: 'siteLocationId',
+      targetSchema: 'shared',
+      targetTable: 'StorageLocation',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityEdgeToken',
+      column: 'serviceUserId',
+      targetSchema: 'shared',
+      targetTable: 'OrganizationMembership',
+      targetColumn: 'userId',
+    },
+  ];
+
+export const EXPECTED_INCREMENTAL_TRIGGERS: readonly TriggerSpec[] = [
+  {
+    schema: 'cannabis',
+    table: 'LabCoaRecord',
+    triggerName: 'lock_lab_coa_record',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['UPDATE', 'DELETE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisLot',
+    triggerName: 'revoke_qap_release_on_compliance_hold',
+    functionSchema: 'cannabis',
+    functionName: 'revoke_qap_release_on_compliance_hold',
+    events: ['UPDATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityAlertIncident',
+    triggerName: 'lock_facility_alert_incident_delete',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['DELETE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityAlertIncident',
+    triggerName: 'lock_facility_alert_incident_immutable_cols',
+    functionSchema: 'facility',
+    functionName: 'prevent_alert_incident_core_mutation',
+    events: ['UPDATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityTelemetryRollup',
+    triggerName: 'lock_facility_telemetry_rollup',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['UPDATE', 'DELETE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityEdgeToken',
+    triggerName: 'guard_facility_edge_token_lifecycle',
+    functionSchema: 'facility',
+    functionName: 'guard_facility_edge_token_lifecycle',
+    events: ['INSERT', 'UPDATE'],
+  },
+  {
+    schema: 'facility',
+    table: 'FacilityEdgeToken',
+    triggerName: 'lock_facility_edge_token_delete',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['DELETE'],
+  },
+];
+
+export const EXPECTED_EDGE_GATEWAY_RESTRICTIVE_POLICIES: readonly RestrictivePolicySpec[] =
+  [
+    // cannabis.* 7 non-lot tables: complete FOR ALL isolation
+    {
+      schema: 'cannabis',
+      table: 'CannabisStrain',
+      policyName: 'edge_gateway_deny_all_cannabis_strain',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'ProductionRun',
+      policyName: 'edge_gateway_deny_all_production_run',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'ProductionRunInput',
+      policyName: 'edge_gateway_deny_all_production_run_input',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'ProductionRunOutput',
+      policyName: 'edge_gateway_deny_all_production_run_output',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisDestructionLog',
+      policyName: 'edge_gateway_deny_all_cannabis_destruction',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CanonicalInventoryEvent',
+      policyName: 'edge_gateway_deny_all_canonical_inventory_event',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'LabCoaRecord',
+      policyName: 'edge_gateway_deny_all_lab_coa_record',
+      command: 'ALL',
+    },
+    // cannabis.CannabisLot: write isolation (SELECT preserved for optional rollup lot validation)
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      policyName: 'edge_gateway_deny_insert_cannabis_lot',
+      command: 'INSERT',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      policyName: 'edge_gateway_deny_update_cannabis_lot',
+      command: 'UPDATE',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      policyName: 'edge_gateway_deny_delete_cannabis_lot',
+      command: 'DELETE',
+    },
+    // salvage.* (all 12 tables): complete FOR ALL isolation
+    {
+      schema: 'salvage',
+      table: 'Vehicle',
+      policyName: 'edge_gateway_deny_all_vehicle',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'Part',
+      policyName: 'edge_gateway_deny_all_part',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'ScrapComponentLog',
+      policyName: 'edge_gateway_deny_all_scrap_component_log',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'Shipment',
+      policyName: 'edge_gateway_deny_all_shipment',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'ShipmentPallet',
+      policyName: 'edge_gateway_deny_all_shipment_pallet',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'PreOrderWishList',
+      policyName: 'edge_gateway_deny_all_pre_order_wish_list',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'B2BReservation',
+      policyName: 'edge_gateway_deny_all_b2b_reservation',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'SaleTransaction',
+      policyName: 'edge_gateway_deny_all_sale_transaction',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'SaleTransactionPartItem',
+      policyName: 'edge_gateway_deny_all_sale_part_item',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'SaleTransactionVehicleItem',
+      policyName: 'edge_gateway_deny_all_sale_vehicle_item',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'CycleCountTask',
+      policyName: 'edge_gateway_deny_all_cycle_count_task',
+      command: 'ALL',
+    },
+    {
+      schema: 'salvage',
+      table: 'CurrencySettlement',
+      policyName: 'edge_gateway_deny_all_currency_settlement',
+      command: 'ALL',
+    },
+    // shared.* containment
+    {
+      schema: 'shared',
+      table: 'Expense',
+      policyName: 'edge_gateway_deny_all_expense',
+      command: 'ALL',
+    },
+    {
+      schema: 'shared',
+      table: 'CashCustodyTransfer',
+      policyName: 'edge_gateway_deny_all_cash_custody_transfer',
+      command: 'ALL',
+    },
+    {
+      schema: 'shared',
+      table: 'CustodyEvent',
+      policyName: 'edge_gateway_deny_all_custody_event',
+      command: 'ALL',
+    },
+    {
+      schema: 'shared',
+      table: 'AuditLog',
+      policyName: 'edge_gateway_deny_all_audit_log',
+      command: 'ALL',
+    },
+    {
+      schema: 'shared',
+      table: 'StorageLocation',
+      policyName: 'edge_gateway_deny_insert_storage_location',
+      command: 'INSERT',
+    },
+    {
+      schema: 'shared',
+      table: 'StorageLocation',
+      policyName: 'edge_gateway_deny_update_storage_location',
+      command: 'UPDATE',
+    },
+    {
+      schema: 'shared',
+      table: 'StorageLocation',
+      policyName: 'edge_gateway_deny_delete_storage_location',
+      command: 'DELETE',
+    },
+    {
+      schema: 'shared',
+      table: 'OutboxEvent',
+      policyName: 'edge_gateway_deny_update_outbox_event',
+      command: 'UPDATE',
+    },
+    {
+      schema: 'shared',
+      table: 'OutboxEvent',
+      policyName: 'edge_gateway_deny_delete_outbox_event',
+      command: 'DELETE',
+    },
+    {
+      schema: 'shared',
+      table: 'User',
+      policyName: 'edge_gateway_deny_update_user',
+      command: 'UPDATE',
+    },
+    // facility.* write containment
+    {
+      schema: 'facility',
+      table: 'FacilityDevice',
+      policyName: 'edge_gateway_deny_insert_facility_device',
+      command: 'INSERT',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityDevice',
+      policyName: 'edge_gateway_deny_update_facility_device',
+      command: 'UPDATE',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityDevice',
+      policyName: 'edge_gateway_deny_delete_facility_device',
+      command: 'DELETE',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertRule',
+      policyName: 'edge_gateway_deny_insert_facility_alert_rule',
+      command: 'INSERT',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertRule',
+      policyName: 'edge_gateway_deny_update_facility_alert_rule',
+      command: 'UPDATE',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertRule',
+      policyName: 'edge_gateway_deny_delete_facility_alert_rule',
+      command: 'DELETE',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      policyName: 'edge_gateway_deny_update_facility_alert_incident',
+      command: 'UPDATE',
+    },
   ];
 
 export const FORBIDDEN_CHECK_CONSTRAINTS: readonly CheckConstraintSpec[] = [
@@ -1105,6 +1640,764 @@ export function validateIssue10MigrationSql(
       'enforce_sale_settlement_transition() must enforce initial NULL actualPlatformFeeMinor.',
     );
   }
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue23MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 23 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 23 migration SQL contains only comments.'],
+    };
+  }
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 23 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 23 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 23 migration must not add broad default or all-table grants.');
+  }
+  if (
+    !/CREATE\s+TYPE\s+"?cannabis"?\."?CannabisPathogenStatus"?\s+AS\s+ENUM/i.test(
+      sql,
+    )
+  ) {
+    errors.push('Missing enum cannabis.CannabisPathogenStatus.');
+  } else {
+    for (const val of [
+      'UNTESTED',
+      'PENDING_LAB',
+      'CLEAN',
+      'QUARANTINED_POSITIVE',
+    ]) {
+      if (!new RegExp(`'${val}'`).test(sql)) {
+        errors.push(`Missing CannabisPathogenStatus enum value '${val}'.`);
+      }
+    }
+  }
+  if (!/ALTER\s+TABLE\s+"?cannabis"?\."?CannabisLot"?/i.test(sql)) {
+    errors.push('Missing ALTER TABLE "cannabis"."CannabisLot".');
+  }
+  for (const colPattern of [
+    /"pathogenStatus"\s+"?cannabis"?\."?CannabisPathogenStatus"?\s+NOT\s+NULL\s+DEFAULT\s+'UNTESTED'/i,
+    /"pathogenTestedAt"\s+TIMESTAMP/i,
+    /"canopyAreaSqCm"\s+INTEGER/i,
+    /"roomCode"\s+TEXT/i,
+  ]) {
+    if (!colPattern.test(sql)) {
+      errors.push(`Missing expected CannabisLot column definition matching ${colPattern.source}.`);
+    }
+  }
+  if (
+    !/ADD\s+CONSTRAINT\s+"?cannabis_lot_canopy_area_non_negative"?\s+CHECK/i.test(
+      sql,
+    ) ||
+    !/8000000/.test(sql)
+  ) {
+    errors.push(
+      'Missing CHECK constraint cannabis_lot_canopy_area_non_negative with 8,000,000 cm² ceiling.',
+    );
+  }
+  if (!/"CannabisLot_organizationId_pathogenStatus_idx"/i.test(sql)) {
+    errors.push('Missing index CannabisLot_organizationId_pathogenStatus_idx.');
+  }
+  if (!/"CannabisLot_organizationId_parentMotherLotId_idx"/i.test(sql)) {
+    errors.push('Missing index CannabisLot_organizationId_parentMotherLotId_idx.');
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue25MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 25 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 25 migration SQL contains only comments.'],
+    };
+  }
+
+  const statements = splitSqlStatements(sql);
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 25 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 25 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 25 migration must not add broad default or all-table grants.');
+  }
+
+  const labCoaTblRe = quoteTablePattern('cannabis', 'LabCoaRecord');
+  const lotTblRe = quoteTablePattern('cannabis', 'CannabisLot');
+
+  if (!new RegExp(`CREATE\\s+TABLE\\s+${labCoaTblRe}\\s*\\(`, 'i').test(sql)) {
+    errors.push('Missing CREATE TABLE "cannabis"."LabCoaRecord".');
+  }
+  if (
+    !/"LabCoaRecord_organizationId_cannabisLotId_testedAt_createdAt_id_idx"/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Missing deterministic composite index LabCoaRecord_organizationId_cannabisLotId_testedAt_createdAt_id_idx.',
+    );
+  }
+
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+ADD\\s+CONSTRAINT\\s+[^;]+FOREIGN\\s+KEY\\s*\\(\\s*"organizationId"\\s*,\\s*"cannabisLotId"\\s*\\)\\s*REFERENCES\\s+${lotTblRe}\\s*\\(\\s*"organizationId"\\s*,\\s*"id"\\s*\\)`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push(
+      'Missing composite tenant FK ("organizationId", "cannabisLotId") on "cannabis"."LabCoaRecord" -> "cannabis"."CannabisLot".',
+    );
+  }
+
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+      'i',
+    ).test(sql) ||
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push('Missing ENABLE/FORCE ROW LEVEL SECURITY on "cannabis"."LabCoaRecord".');
+  }
+
+  const policyStmt = statements.find((stmt) =>
+    new RegExp(
+      `CREATE\\s+POLICY\\s+"?tenant_isolation_lab_coa_record"?\\s+ON\\s+${labCoaTblRe}`,
+      'i',
+    ).test(stmt),
+  );
+  if (
+    !policyStmt ||
+    !/\bUSING\s*\([\s\S]*?"shared"\."current_org_id"\(\)/i.test(policyStmt) ||
+    !/\bWITH\s+CHECK\s*\([\s\S]*?"shared"\."current_org_id"\(\)/i.test(
+      policyStmt,
+    )
+  ) {
+    errors.push(
+      'Policy "tenant_isolation_lab_coa_record" must enforce "shared"."current_org_id"() in both USING and WITH CHECK.',
+    );
+  }
+
+  const revokeIdx = statements.findIndex((stmt) =>
+    new RegExp(
+      `^REVOKE\\s+ALL\\s+ON\\s+TABLE\\s+${labCoaTblRe}\\s+FROM\\s+[^;]*\\bPUBLIC\\b[^;]*\\berp_app_user\\b`,
+      'i',
+    ).test(stmt),
+  );
+  const grantIdx = statements.findIndex((stmt) =>
+    new RegExp(
+      `^GRANT\\s+SELECT\\s*,\\s*INSERT\\s+ON\\s+TABLE\\s+${labCoaTblRe}\\s+TO\\s+erp_app_user\\b`,
+      'i',
+    ).test(stmt),
+  );
+  if (revokeIdx === -1 || grantIdx === -1 || grantIdx <= revokeIdx) {
+    errors.push(
+      'Must execute REVOKE ALL ON TABLE "cannabis"."LabCoaRecord" FROM PUBLIC, erp_app_user followed by GRANT SELECT, INSERT TO erp_app_user.',
+    );
+  }
+
+  const forbiddenLabCoaGrant = statements.some(
+    (stmt) =>
+      /^GRANT\b/i.test(stmt) &&
+      new RegExp(`\\bON\\s+(?:TABLE\\s+)?${labCoaTblRe}(?=[\\s;,(]|$)`, 'i').test(
+        stmt,
+      ) &&
+      /\bTO\s+[^;]*\berp_app_user\b/i.test(stmt) &&
+      /\b(?:UPDATE|DELETE|TRUNCATE|ALL)\b/i.test(stmt),
+  );
+  if (forbiddenLabCoaGrant) {
+    errors.push(
+      'Forbidden UPDATE/DELETE/TRUNCATE/ALL grant detected on "cannabis"."LabCoaRecord" for erp_app_user.',
+    );
+  }
+
+  const lockCoaTrig = statements.some((stmt) =>
+    new RegExp(
+      `CREATE\\s+TRIGGER\\s+"?lock_lab_coa_record"?\\s+BEFORE\\s+UPDATE\\s+OR\\s+DELETE\\s+ON\\s+${labCoaTblRe}[\\s\\S]*?\\bEXECUTE\\s+(?:FUNCTION|PROCEDURE)\\s+"?shared"?\\."?prevent_audit_tampering"?\\s*\\(`,
+      'i',
+    ).test(stmt),
+  );
+  if (!lockCoaTrig) {
+    errors.push(
+      'Missing BEFORE UPDATE OR DELETE trigger "lock_lab_coa_record" invoking "shared"."prevent_audit_tampering"().',
+    );
+  }
+
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${labCoaTblRe}\\s+ADD\\s+CONSTRAINT\\s+"?cannabis_lab_coa_bps_and_key_check"?\\s+CHECK\\s*\\(`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push('Missing CHECK constraint "cannabis_lab_coa_bps_and_key_check".');
+  }
+
+  for (const colPattern of [
+    /"nncpSubmittedAt"\s+TIMESTAMP/i,
+    /"pcpDocumentStorageKey"\s+TEXT/i,
+    /"pcpSha256Hash"\s+TEXT/i,
+    /"releaseProductClass"\s+TEXT/i,
+    /"qapReleasedAt"\s+TIMESTAMP/i,
+    /"qapReleasedByUserId"\s+UUID/i,
+  ]) {
+    if (!colPattern.test(sql)) {
+      errors.push(`Missing CannabisLot column definition matching ${colPattern.source}.`);
+    }
+  }
+
+  const lotCheckStmt = statements.find((stmt) =>
+    new RegExp(
+      `ALTER\\s+TABLE\\s+${lotTblRe}\\s+ADD\\s+CONSTRAINT\\s+"?cannabis_lot_qap_release_and_pcp_check"?\\s+CHECK\\s*\\(`,
+      'i',
+    ).test(stmt),
+  );
+  if (!lotCheckStmt) {
+    errors.push(
+      'Missing CHECK constraint "cannabis_lot_qap_release_and_pcp_check" on "cannabis"."CannabisLot".',
+    );
+  } else {
+    if (!/"pathogenStatus"\s*<>\s*'QUARANTINED_POSITIVE'/i.test(lotCheckStmt)) {
+      errors.push(
+        '"cannabis_lot_qap_release_and_pcp_check" must forbid qapReleasedAt when pathogenStatus = QUARANTINED_POSITIVE.',
+      );
+    }
+    if (
+      !/"lotStage"\s+IN\s*\(\s*'MOTHER_PLANT'\s*,\s*'CLONE_TRAY'\s*,\s*'VEGETATIVE_BATCH'\s*\)/i.test(
+        lotCheckStmt,
+      )
+    ) {
+      errors.push(
+        '"cannabis_lot_qap_release_and_pcp_check" must restrict VEGETATIVE_PLANTS_OR_SEEDS strictly to vegetative lotStage values.',
+      );
+    }
+    if (
+      !/'CANNABIS_EXTRACT'\s*,\s*'CANNABIS_TOPICAL'\s*,\s*'EDIBLE_CANNABIS'/i.test(
+        lotCheckStmt,
+      ) ||
+      !/"nncpNoticeId"/i.test(lotCheckStmt) ||
+      !/"nncpSubmittedAt"/i.test(lotCheckStmt) ||
+      !/"pcpDocumentStorageKey"/i.test(lotCheckStmt)
+    ) {
+      errors.push(
+        '"cannabis_lot_qap_release_and_pcp_check" must enforce non-empty nncpNoticeId, nncpSubmittedAt, and pcpDocumentStorageKey on released extract/topical/edible lots.',
+      );
+    }
+  }
+
+  const revokeFn = extractFunctionBlock(
+    sql,
+    'cannabis',
+    'revoke_qap_release_on_compliance_hold',
+  );
+  if (
+    !revokeFn ||
+    !/SET\s+search_path\s*=\s*''/i.test(revokeFn) ||
+    !/NEW\."qapReleasedByUserId"\s+IS\s+NOT\s+DISTINCT\s+FROM\s+OLD\."qapReleasedByUserId"/i.test(
+      revokeFn,
+    ) ||
+    !/NEW\."qapReleasedAt"\s+IS\s+NOT\s+DISTINCT\s+FROM\s+OLD\."qapReleasedAt"/i.test(
+      revokeFn,
+    )
+  ) {
+    errors.push(
+      'Missing "cannabis"."revoke_qap_release_on_compliance_hold"() with SET search_path = "" and IS NOT DISTINCT FROM release-pair guard.',
+    );
+  }
+
+  if (
+    !statements.some((stmt) =>
+      /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+"?cannabis"?\."?revoke_qap_release_on_compliance_hold"?\s*\(\s*\)\s+FROM\s+PUBLIC\b/i.test(
+        stmt,
+      ),
+    )
+  ) {
+    errors.push(
+      'Must REVOKE ALL ON FUNCTION "cannabis"."revoke_qap_release_on_compliance_hold"() FROM PUBLIC.',
+    );
+  }
+
+  if (
+    !statements.some((stmt) =>
+      new RegExp(
+        `CREATE\\s+TRIGGER\\s+"?revoke_qap_release_on_compliance_hold"?\\s+BEFORE\\s+UPDATE\\s+ON\\s+${lotTblRe}[\\s\\S]*?\\bEXECUTE\\s+(?:FUNCTION|PROCEDURE)\\s+"?cannabis"?\\."?revoke_qap_release_on_compliance_hold"?\\s*\\(`,
+        'i',
+      ).test(stmt),
+    )
+  ) {
+    errors.push(
+      'Missing BEFORE UPDATE trigger "revoke_qap_release_on_compliance_hold" on "cannabis"."CannabisLot".',
+    );
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue26MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 26 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 26 migration SQL contains only comments.'],
+    };
+  }
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 26 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 26 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 26 migration must not add broad default or all-table grants.');
+  }
+
+  if (
+    !/ALTER\s+TYPE\s+"?shared"?\."?ExpenseCategory"?\s+ADD\s+VALUE\s+(?:IF\s+NOT\s+EXISTS\s+)?'FACILITY_RETROFIT_CAPEX'/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Missing ALTER TYPE "shared"."ExpenseCategory" ADD VALUE \'FACILITY_RETROFIT_CAPEX\'.',
+    );
+  }
+
+  const lotTblRe = quoteTablePattern('cannabis', 'CannabisLot');
+  if (
+    !new RegExp(
+      `ALTER\\s+TABLE\\s+${lotTblRe}\\s+ADD\\s+COLUMN\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?"macroPhotoUrls"\\s+TEXT\\[\\]\\s+NOT\\s+NULL\\s+DEFAULT\\s+ARRAY\\[\\]::TEXT\\[\\]`,
+      'i',
+    ).test(sql)
+  ) {
+    errors.push(
+      'Missing ALTER TABLE "cannabis"."CannabisLot" ADD COLUMN "macroPhotoUrls" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[].',
+    );
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue27MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 27 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 27 migration SQL contains only comments.'],
+    };
+  }
+
+  const statements = splitSqlStatements(sql);
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 27 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 27 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 27 migration must not add broad default or all-table grants.');
+  }
+
+  if (
+    !/ALTER\s+TYPE\s+"?shared"?\."?UserRole"?\s+ADD\s+VALUE\s+(?:IF\s+NOT\s+EXISTS\s+)?'EDGE_GATEWAY'/i.test(
+      sql,
+    )
+  ) {
+    errors.push('Missing ALTER TYPE "shared"."UserRole" ADD VALUE \'EDGE_GATEWAY\'.');
+  }
+
+  if (/'EDGE_GATEWAY'\s*::\s*"?shared"?\."?UserRole"?/i.test(sql)) {
+    errors.push(
+      'Issue 27 migration must not cast EDGE_GATEWAY to shared.UserRole in the same transaction (SQLSTATE 55P04).',
+    );
+  }
+
+  if (!/CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?"?facility"?\b/i.test(sql)) {
+    errors.push('Missing CREATE SCHEMA "facility".');
+  }
+  if (
+    !/REVOKE\s+ALL\s+ON\s+SCHEMA\s+"?facility"?\s+FROM\s+PUBLIC\b/i.test(sql) ||
+    !/GRANT\s+USAGE\s+ON\s+SCHEMA\s+"?facility"?\s+TO\s+erp_app_user\b/i.test(sql)
+  ) {
+    errors.push(
+      'Schema "facility" must REVOKE ALL FROM PUBLIC and GRANT USAGE TO erp_app_user.',
+    );
+  }
+
+  const facilityTables = EXPECTED_INCREMENTAL_TABLES.filter(
+    (t) => t.schema === 'facility',
+  );
+  for (const spec of facilityTables) {
+    const tblRe = quoteTablePattern(spec.schema, spec.table);
+    const fqName = `"${spec.schema}"."${spec.table}"`;
+
+    if (!new RegExp(`CREATE\\s+TABLE\\s+${tblRe}\\s*\\(`, 'i').test(sql)) {
+      errors.push(`Missing CREATE TABLE for ${fqName}.`);
+    }
+    if (
+      !new RegExp(
+        `ALTER\\s+TABLE\\s+${tblRe}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+        'i',
+      ).test(sql) ||
+      !new RegExp(
+        `ALTER\\s+TABLE\\s+${tblRe}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY\\b`,
+        'i',
+      ).test(sql)
+    ) {
+      errors.push(`Missing ENABLE/FORCE ROW LEVEL SECURITY on ${fqName}.`);
+    }
+
+    const revokeIdx = statements.findIndex((stmt) =>
+      new RegExp(
+        `^REVOKE\\s+ALL\\s+ON\\s+TABLE\\s+${tblRe}\\s+FROM\\s+[^;]*\\bPUBLIC\\b[^;]*\\berp_app_user\\b`,
+        'i',
+      ).test(stmt),
+    );
+    const tableGrantStmts = statements.filter(
+      (stmt) =>
+        /^GRANT\b/i.test(stmt) &&
+        /\bTO\s+[^;]*\berp_app_user\b/i.test(stmt) &&
+        new RegExp(`\\bON\\s+(?:TABLE\\s+)?${tblRe}(?=[\\s;,(]|$)`, 'i').test(
+          stmt,
+        ),
+    );
+    const firstGrantIdx = statements.findIndex(
+      (stmt) =>
+        /^GRANT\b/i.test(stmt) &&
+        /\bTO\s+[^;]*\berp_app_user\b/i.test(stmt) &&
+        new RegExp(`\\bON\\s+(?:TABLE\\s+)?${tblRe}(?=[\\s;,(]|$)`, 'i').test(
+          stmt,
+        ),
+    );
+    if (
+      revokeIdx === -1 ||
+      firstGrantIdx === -1 ||
+      firstGrantIdx <= revokeIdx
+    ) {
+      errors.push(
+        `Must execute REVOKE ALL ON TABLE ${fqName} FROM PUBLIC, erp_app_user before GRANT TO erp_app_user.`,
+      );
+    }
+
+    for (const priv of spec.allowedRuntimePrivs) {
+      if (
+        !tableGrantStmts.some((stmt) =>
+          new RegExp(`^GRANT\\s+[^;]*\\b${priv}\\b`, 'i').test(stmt),
+        )
+      ) {
+        errors.push(`Missing GRANT ${priv} on ${fqName} to erp_app_user.`);
+      }
+    }
+    for (const priv of spec.forbiddenRuntimePrivs) {
+      if (
+        tableGrantStmts.some((stmt) => {
+          if (priv === 'UPDATE' && spec.allowedUpdateColumns) {
+            return /^GRANT\s+[^;]*\bUPDATE\b(?!\s*\()/i.test(stmt);
+          }
+          return new RegExp(`^GRANT\\s+[^;]*\\b(?:${priv}|ALL)\\b`, 'i').test(
+            stmt,
+          );
+        })
+      ) {
+        errors.push(
+          `Forbidden GRANT ${priv} detected on ${fqName} for erp_app_user.`,
+        );
+      }
+    }
+
+    if (spec.allowedUpdateColumns) {
+      if (
+        tableGrantStmts.some((stmt) =>
+          /^GRANT\s+[^;]*\bUPDATE\b(?!\s*\()/i.test(stmt),
+        )
+      ) {
+        errors.push(
+          `Forbidden table-wide GRANT UPDATE detected on ${fqName} for erp_app_user.`,
+        );
+      }
+      const colUpdateStmt = tableGrantStmts.find((stmt) =>
+        /^GRANT\s+[^;]*\bUPDATE\s*\(/i.test(stmt),
+      );
+      if (!colUpdateStmt) {
+        errors.push(
+          `Missing column-restricted GRANT UPDATE (...) on ${fqName} to erp_app_user.`,
+        );
+      } else {
+        for (const col of spec.allowedUpdateColumns) {
+          if (
+            !new RegExp(`"${escapeRegExp(col)}"|\\b${escapeRegExp(col)}\\b`).test(
+              colUpdateStmt,
+            )
+          ) {
+            errors.push(
+              `Missing allowed UPDATE column "${col}" on ${fqName}.`,
+            );
+          }
+        }
+        for (const col of spec.forbiddenUpdateColumns ?? []) {
+          if (
+            new RegExp(`"${escapeRegExp(col)}"|\\b${escapeRegExp(col)}\\b`).test(
+              colUpdateStmt,
+            )
+          ) {
+            errors.push(
+              `Forbidden privileged UPDATE column "${col}" granted on ${fqName}.`,
+            );
+          }
+        }
+      }
+    }
+
+    for (const policyName of spec.requiredPolicies) {
+      const policyStmt = statements.find((stmt) =>
+        new RegExp(
+          `CREATE\\s+POLICY\\s+"?${escapeRegExp(policyName)}"?\\s+ON\\s+${tblRe}(?=[\\s;,(]|$)`,
+          'i',
+        ).test(stmt),
+      );
+      if (!policyStmt) {
+        errors.push(`Missing RLS policy "${policyName}" on ${fqName}.`);
+      } else if (
+        policyName.startsWith('tenant_isolation_') &&
+        (!/\bUSING\s*\([\s\S]*?"shared"\."current_org_id"\(\)/i.test(policyStmt) ||
+          !/\bWITH\s+CHECK\s*\([\s\S]*?"shared"\."current_org_id"\(\)/i.test(
+            policyStmt,
+          ))
+      ) {
+        errors.push(
+          `Policy "${policyName}" on ${fqName} must enforce "shared"."current_org_id"() in USING and WITH CHECK.`,
+        );
+      }
+    }
+  }
+
+  // FacilityEdgeToken SELECT scoping (ARCHITECT_CFO or own EDGE_GATEWAY)
+  const edgeTokenSelectPolicy = statements.find((stmt) =>
+    new RegExp(
+      `CREATE\\s+POLICY\\s+"?tenant_select_facility_edge_token"?\\s+ON\\s+${quoteTablePattern('facility', 'FacilityEdgeToken')}`,
+      'i',
+    ).test(stmt),
+  );
+  if (
+    !edgeTokenSelectPolicy ||
+    !/ARCHITECT_CFO/.test(edgeTokenSelectPolicy) ||
+    !/EDGE_GATEWAY/.test(edgeTokenSelectPolicy) ||
+    !/"serviceUserId"\s*=\s*"shared"\."current_user_id"\(\)/i.test(
+      edgeTokenSelectPolicy,
+    )
+  ) {
+    errors.push(
+      'Policy "tenant_select_facility_edge_token" must restrict SELECT to ARCHITECT_CFO or own EDGE_GATEWAY serviceUserId.',
+    );
+  }
+
+  // Composite FKs
+  for (const fk of EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS.filter(
+    (item) => item.schema === 'facility',
+  )) {
+    const childRe = quoteTablePattern(fk.schema, fk.table);
+    const parentRe = quoteTablePattern(fk.targetSchema, fk.targetTable);
+    const targetCol = fk.targetColumn ?? 'id';
+    const compositeFkPattern = new RegExp(
+      `ALTER\\s+TABLE\\s+${childRe}\\s+ADD\\s+CONSTRAINT\\s+[^;]+FOREIGN\\s+KEY\\s*\\(\\s*"organizationId"\\s*,\\s*"${escapeRegExp(fk.column)}"\\s*\\)\\s*REFERENCES\\s+${parentRe}\\s*\\(\\s*"organizationId"\\s*,\\s*"${escapeRegExp(targetCol)}"\\s*\\)`,
+      'i',
+    );
+    if (!compositeFkPattern.test(sql)) {
+      errors.push(
+        `Missing composite tenant FK ("organizationId", "${fk.column}") on "${fk.schema}"."${fk.table}" -> "${fk.targetSchema}"."${fk.targetTable}"("${targetCol}").`,
+      );
+    }
+  }
+
+  // CHECK constraints
+  for (const check of EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS.filter(
+    (c) => c.schema === 'facility',
+  )) {
+    const tblRe = quoteTablePattern(check.schema, check.table);
+    if (
+      !new RegExp(
+        `ALTER\\s+TABLE\\s+${tblRe}\\s+ADD\\s+CONSTRAINT\\s+"?${escapeRegExp(check.name)}"?\\s+CHECK\\s*\\(`,
+        'i',
+      ).test(sql)
+    ) {
+      errors.push(
+        `Missing CHECK constraint "${check.name}" on "${check.schema}"."${check.table}".`,
+      );
+    }
+  }
+
+  // SECURITY DEFINER edge token resolver with dual current_org_id/current_user_id guard
+  const resolverFn = extractFunctionBlock(
+    sql,
+    'facility',
+    'resolve_edge_token_by_hash',
+  );
+  if (
+    !resolverFn ||
+    !/\bSECURITY\s+DEFINER\b/i.test(resolverFn) ||
+    !/SET\s+search_path\s*=\s*''/i.test(resolverFn) ||
+    !/"shared"\."current_org_id"\(\)\s+IS\s+NULL/i.test(resolverFn) ||
+    !/"shared"\."current_user_id"\(\)\s+IS\s+NULL/i.test(resolverFn)
+  ) {
+    errors.push(
+      '"facility"."resolve_edge_token_by_hash"(text) must specify SECURITY DEFINER, SET search_path = \'\', and fail-closed current_org_id()/current_user_id() IS NULL guards.',
+    );
+  }
+  const resolverSig = /(?:"facility"|facility)\s*\.\s*(?:"resolve_edge_token_by_hash"|resolve_edge_token_by_hash)\s*\(\s*text\s*\)/i;
+  if (
+    !statements.some(
+      (stmt) =>
+        /^REVOKE\s+ALL\s+ON\s+FUNCTION\b/i.test(stmt) &&
+        /\bFROM\s+PUBLIC\b/i.test(stmt) &&
+        resolverSig.test(stmt),
+    ) ||
+    !statements.some(
+      (stmt) =>
+        /^GRANT\s+EXECUTE\s+ON\s+FUNCTION\b/i.test(stmt) &&
+        /\bTO\s+erp_app_user\b/i.test(stmt) &&
+        resolverSig.test(stmt),
+    )
+  ) {
+    errors.push(
+      '"facility"."resolve_edge_token_by_hash"(text) must REVOKE ALL FROM PUBLIC and GRANT EXECUTE TO erp_app_user.',
+    );
+  }
+
+  // Triggers & lifecycle guard
+  for (const trig of EXPECTED_INCREMENTAL_TRIGGERS.filter(
+    (t) => t.schema === 'facility',
+  )) {
+    const tblRe = quoteTablePattern(trig.schema, trig.table);
+    const fnRe = quoteTablePattern(trig.functionSchema, trig.functionName);
+    const trigStmt = statements.find((stmt) =>
+      new RegExp(
+        `CREATE\\s+TRIGGER\\s+"?${escapeRegExp(trig.triggerName)}"?\\s+BEFORE\\s+[\\s\\S]*?\\bON\\s+${tblRe}(?=[\\s;,(]|$)[\\s\\S]*?\\bEXECUTE\\s+(?:FUNCTION|PROCEDURE)\\s+${fnRe}\\s*\\(`,
+        'i',
+      ).test(stmt),
+    );
+    if (!trigStmt) {
+      errors.push(
+        `Missing trigger "${trig.triggerName}" on "${trig.schema}"."${trig.table}".`,
+      );
+      continue;
+    }
+    for (const evt of trig.events) {
+      if (!new RegExp(`\\b${evt}\\b`, 'i').test(trigStmt)) {
+        errors.push(
+          `Trigger "${trig.triggerName}" on "${trig.schema}"."${trig.table}" must fire on ${evt}.`,
+        );
+      }
+    }
+  }
+
+  const edgeTokenGuardFn = extractFunctionBlock(
+    sql,
+    'facility',
+    'guard_facility_edge_token_lifecycle',
+  );
+  if (
+    !edgeTokenGuardFn ||
+    !/SET\s+search_path\s*=\s*''/i.test(edgeTokenGuardFn) ||
+    !/EDGE_GATEWAY/.test(edgeTokenGuardFn)
+  ) {
+    errors.push(
+      'Missing "facility"."guard_facility_edge_token_lifecycle"() with SET search_path = \'\' and EDGE_GATEWAY membership role verification.',
+    );
+  }
+
+  // Null-safe AS RESTRICTIVE EDGE_GATEWAY containment policies
+  if (
+    /"shared"\."current_role"\(\)\s*(?:<>|!=)\s*'EDGE_GATEWAY'/i.test(sql)
+  ) {
+    errors.push(
+      'EDGE_GATEWAY AS RESTRICTIVE policies must use null-safe IS DISTINCT FROM \'EDGE_GATEWAY\' rather than <> or !=.',
+    );
+  }
+  for (const pol of EXPECTED_EDGE_GATEWAY_RESTRICTIVE_POLICIES) {
+    const tblRe = quoteTablePattern(pol.schema, pol.table);
+    const stmt = statements.find((s) =>
+      new RegExp(
+        `CREATE\\s+POLICY\\s+"?${escapeRegExp(pol.policyName)}"?\\s+ON\\s+${tblRe}(?=[\\s;,(]|$)`,
+        'i',
+      ).test(s),
+    );
+    if (!stmt) {
+      errors.push(
+        `Missing EDGE_GATEWAY containment policy "${pol.policyName}" on "${pol.schema}"."${pol.table}".`,
+      );
+      continue;
+    }
+    if (
+      !/\bAS\s+RESTRICTIVE\b/i.test(stmt) ||
+      !new RegExp(`\\bFOR\\s+${pol.command}\\b`, 'i').test(stmt) ||
+      !/"shared"\."current_role"\(\)\s+IS\s+DISTINCT\s+FROM\s+'EDGE_GATEWAY'/i.test(
+        stmt,
+      )
+    ) {
+      errors.push(
+        `Containment policy "${pol.policyName}" on "${pol.schema}"."${pol.table}" must use AS RESTRICTIVE FOR ${pol.command} with "shared"."current_role"() IS DISTINCT FROM 'EDGE_GATEWAY'.`,
+      );
+    }
+  }
+
   return {
     ok: errors.length === 0,
     errors,
@@ -1654,9 +2947,9 @@ export async function validateLiveDatabaseCatalog(
       pg_catalog.has_schema_privilege('erp_app_user', n.oid, 'CREATE') AS "hasCreate"
     FROM pg_catalog.pg_namespace n
     INNER JOIN pg_catalog.pg_roles r ON r.oid = n.nspowner
-    WHERE n.nspname IN ('shared', 'salvage', 'cannabis')
+    WHERE n.nspname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
-  for (const schema of EXPECTED_SCHEMAS) {
+  for (const schema of [...EXPECTED_SCHEMAS, ...EXPECTED_INCREMENTAL_SCHEMAS]) {
     const row = schemaRows.find((r) => r.nspname === schema);
     if (!row) {
       errors.push(`Schema "${schema}" is missing.`);
@@ -1701,10 +2994,13 @@ export async function validateLiveDatabaseCatalog(
     FROM pg_catalog.pg_proc p
     INNER JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     INNER JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
-    WHERE n.nspname = 'shared'
+    WHERE n.nspname IN ('shared', 'facility')
   `;
 
-  for (const helper of EXPECTED_SECURITY_DEFINER_HELPERS) {
+  for (const helper of [
+    ...EXPECTED_SECURITY_DEFINER_HELPERS,
+    ...EXPECTED_INCREMENTAL_SECURITY_DEFINER_HELPERS,
+  ]) {
     const match = procRows.find(
       (p) =>
         p.schemaName === helper.schema &&
@@ -1767,7 +3063,7 @@ export async function validateLiveDatabaseCatalog(
     INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     INNER JOIN pg_catalog.pg_roles r ON r.oid = c.relowner
     WHERE c.relkind = 'r'
-      AND n.nspname IN ('shared', 'salvage', 'cannabis')
+      AND n.nspname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
 
   const policyRows = await client.$queryRaw<
@@ -1775,13 +3071,15 @@ export async function validateLiveDatabaseCatalog(
       schemaname: string;
       tablename: string;
       policyname: string;
+      permissive: string;
+      cmd: string;
       qual: string | null;
       with_check: string | null;
     }>
   >`
-    SELECT schemaname, tablename, policyname, qual, with_check
+    SELECT schemaname, tablename, policyname, permissive, cmd, qual, with_check
     FROM pg_catalog.pg_policies
-    WHERE schemaname IN ('shared', 'salvage', 'cannabis')
+    WHERE schemaname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
 
   for (const pol of policyRows) {
@@ -1795,7 +3093,7 @@ export async function validateLiveDatabaseCatalog(
     }
   }
 
-  for (const spec of EXPECTED_TABLES) {
+  for (const spec of [...EXPECTED_TABLES, ...EXPECTED_INCREMENTAL_TABLES]) {
     const fq = `"${spec.schema}"."${spec.table}"`;
     const row = tableRows.find(
       (t) => t.schemaName === spec.schema && t.tableName === spec.table,
@@ -1844,7 +3142,33 @@ export async function validateLiveDatabaseCatalog(
     }
   }
 
-  // Column-level privileges for User and Organization
+  // Assert EDGE_GATEWAY AS RESTRICTIVE containment policies
+  for (const pol of EXPECTED_EDGE_GATEWAY_RESTRICTIVE_POLICIES) {
+    const match = policyRows.find(
+      (p) =>
+        p.schemaname === pol.schema &&
+        p.tablename === pol.table &&
+        p.policyname === pol.policyName,
+    );
+    if (!match) {
+      errors.push(
+        `Missing EDGE_GATEWAY restrictive policy "${pol.policyName}" on "${pol.schema}"."${pol.table}".`,
+      );
+      continue;
+    }
+    if (match.permissive !== 'RESTRICTIVE') {
+      errors.push(
+        `Policy "${pol.policyName}" on "${pol.schema}"."${pol.table}" must be RESTRICTIVE.`,
+      );
+    }
+    if (match.cmd !== pol.command) {
+      errors.push(
+        `Policy "${pol.policyName}" on "${pol.schema}"."${pol.table}" must target ${pol.command}, found ${match.cmd}.`,
+      );
+    }
+  }
+
+  // Column-level privileges for User, Organization, FacilityAlertIncident, and FacilityEdgeToken
   const colPrivRows = await client.$queryRaw<
     Array<{
       schemaName: string;
@@ -1861,13 +3185,17 @@ export async function validateLiveDatabaseCatalog(
     FROM pg_catalog.pg_attribute a
     INNER JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
     INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'shared'
-      AND c.relname IN ('User', 'Organization')
+    WHERE (
+        (n.nspname = 'shared' AND c.relname IN ('User', 'Organization'))
+        OR (n.nspname = 'facility' AND c.relname IN ('FacilityAlertIncident', 'FacilityEdgeToken'))
+      )
       AND a.attnum > 0
       AND NOT a.attisdropped
   `;
 
-  for (const spec of EXPECTED_TABLES.filter((t) => t.allowedUpdateColumns)) {
+  for (const spec of [...EXPECTED_TABLES, ...EXPECTED_INCREMENTAL_TABLES].filter(
+    (t) => t.allowedUpdateColumns,
+  )) {
     const fq = `"${spec.schema}"."${spec.table}"`;
     for (const col of spec.allowedUpdateColumns ?? []) {
       const colRow = colPrivRows.find(
@@ -1931,10 +3259,14 @@ export async function validateLiveDatabaseCatalog(
     INNER JOIN pg_catalog.pg_class pc ON pc.oid = con.confrelid
     INNER JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
     WHERE con.contype = 'f'
-      AND cn.nspname IN ('shared', 'salvage', 'cannabis')
+      AND cn.nspname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
 
-  for (const fk of EXPECTED_COMPOSITE_TENANT_FKS) {
+  for (const fk of [
+    ...EXPECTED_COMPOSITE_TENANT_FKS,
+    ...EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS,
+  ]) {
+    const targetCol = fk.targetColumn ?? 'id';
     const found = fkRows.some(
       (r) =>
         r.childSchema === fk.schema &&
@@ -1945,7 +3277,7 @@ export async function validateLiveDatabaseCatalog(
         r.childCols[0] === 'organizationId' &&
         r.childCols[1] === fk.column &&
         r.parentCols[0] === 'organizationId' &&
-        r.parentCols[1] === 'id',
+        r.parentCols[1] === targetCol,
     );
     if (!found) {
       errors.push(
@@ -1962,7 +3294,7 @@ export async function validateLiveDatabaseCatalog(
     INNER JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
     INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE con.contype = 'c'
-      AND n.nspname IN ('shared', 'salvage', 'cannabis')
+      AND n.nspname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
 
   for (const check of [
@@ -2017,7 +3349,7 @@ export async function validateLiveDatabaseCatalog(
     INNER JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid
     INNER JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
     INNER JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
-    WHERE n.nspname IN ('shared', 'salvage', 'cannabis')
+    WHERE n.nspname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
 
   for (const idx of EXPECTED_PARTIAL_UNIQUE_INDEXES) {
@@ -2058,10 +3390,10 @@ export async function validateLiveDatabaseCatalog(
     INNER JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid
     INNER JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
     WHERE NOT tg.tgisinternal
-      AND n.nspname IN ('shared', 'salvage', 'cannabis')
+      AND n.nspname IN ('shared', 'salvage', 'cannabis', 'facility')
   `;
 
-  for (const trig of EXPECTED_TRIGGERS) {
+  for (const trig of [...EXPECTED_TRIGGERS, ...EXPECTED_INCREMENTAL_TRIGGERS]) {
     const row = trigRows.find(
       (r) =>
         r.schemaName === trig.schema &&
