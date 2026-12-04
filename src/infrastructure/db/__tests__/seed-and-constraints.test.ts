@@ -23,6 +23,7 @@ import {
   EXPECTED_TABLES,
   hasPinnedEmptySearchPath,
   validateIssue10MigrationSql,
+  validateIssue23MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -164,6 +165,25 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(validateIssue10MigrationSql('').ok).toBe(false);
+  });
+
+  it('passes validateIssue23MigrationSql against 0006_cannabis_pathogen_and_canopy/migration.sql', () => {
+    const sql0006 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0006_cannabis_pathogen_and_canopy/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue23MigrationSql(sql0006);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue23MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue23MigrationSql(
+        `${sql0006}\nALTER TABLE "cannabis"."CannabisLot" DISABLE ROW LEVEL SECURITY;\n`,
+      ).ok,
+    ).toBe(false);
   });
 
   it('fails closed on empty SQL or comment-only security directives', () => {

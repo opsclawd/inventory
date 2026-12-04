@@ -685,6 +685,11 @@ export const EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS: readonly CheckConstraintSpe
       table: 'SaleTransaction',
       name: 'sale_actual_platform_fee_check',
     },
+    {
+      schema: 'cannabis',
+      table: 'CannabisLot',
+      name: 'cannabis_lot_canopy_area_non_negative',
+    },
   ];
 
 export const FORBIDDEN_CHECK_CONSTRAINTS: readonly CheckConstraintSpec[] = [
@@ -1104,6 +1109,85 @@ export function validateIssue10MigrationSql(
     errors.push(
       'enforce_sale_settlement_transition() must enforce initial NULL actualPlatformFeeMinor.',
     );
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue23MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 23 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 23 migration SQL contains only comments.'],
+    };
+  }
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 23 migration.');
+  }
+  if (/DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql)) {
+    errors.push('Issue 23 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push('Issue 23 migration must not add broad default or all-table grants.');
+  }
+  if (
+    !/CREATE\s+TYPE\s+"?cannabis"?\."?CannabisPathogenStatus"?\s+AS\s+ENUM/i.test(
+      sql,
+    )
+  ) {
+    errors.push('Missing enum cannabis.CannabisPathogenStatus.');
+  } else {
+    for (const val of [
+      'UNTESTED',
+      'PENDING_LAB',
+      'CLEAN',
+      'QUARANTINED_POSITIVE',
+    ]) {
+      if (!new RegExp(`'${val}'`).test(sql)) {
+        errors.push(`Missing CannabisPathogenStatus enum value '${val}'.`);
+      }
+    }
+  }
+  if (!/ALTER\s+TABLE\s+"?cannabis"?\."?CannabisLot"?/i.test(sql)) {
+    errors.push('Missing ALTER TABLE "cannabis"."CannabisLot".');
+  }
+  for (const colPattern of [
+    /"pathogenStatus"\s+"?cannabis"?\."?CannabisPathogenStatus"?\s+NOT\s+NULL\s+DEFAULT\s+'UNTESTED'/i,
+    /"pathogenTestedAt"\s+TIMESTAMP/i,
+    /"canopyAreaSqCm"\s+INTEGER/i,
+    /"roomCode"\s+TEXT/i,
+  ]) {
+    if (!colPattern.test(sql)) {
+      errors.push(`Missing expected CannabisLot column definition matching ${colPattern.source}.`);
+    }
+  }
+  if (
+    !/ADD\s+CONSTRAINT\s+"?cannabis_lot_canopy_area_non_negative"?\s+CHECK/i.test(
+      sql,
+    ) ||
+    !/8000000/.test(sql)
+  ) {
+    errors.push(
+      'Missing CHECK constraint cannabis_lot_canopy_area_non_negative with 8,000,000 cm² ceiling.',
+    );
+  }
+  if (!/"CannabisLot_organizationId_pathogenStatus_idx"/i.test(sql)) {
+    errors.push('Missing index CannabisLot_organizationId_pathogenStatus_idx.');
+  }
+  if (!/"CannabisLot_organizationId_parentMotherLotId_idx"/i.test(sql)) {
+    errors.push('Missing index CannabisLot_organizationId_parentMotherLotId_idx.');
   }
   return {
     ok: errors.length === 0,
