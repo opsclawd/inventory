@@ -593,7 +593,8 @@ describe('generated Prisma exports and multi-schema metadata', () => {
     >().toEqualTypeOf<string | null>();
 
     const models = Prisma.dmmf.datamodel.models;
-    expect(models).toHaveLength(28);
+    expect(models).toHaveLength(29);
+    expect(models.some((m) => m.name === 'LabCoaRecord')).toBe(true);
 
     const membership = models.find((m) => m.name === 'OrganizationMembership')!;
     const isActiveField = membership.fields.find((f) => f.name === 'isActive')!;

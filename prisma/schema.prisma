@@ -162,6 +162,7 @@ model Organization {
   productionRunOutputs        ProductionRunOutput[]
   cannabisDestructionLogs     CannabisDestructionLog[]
   canonicalInventoryEvents    CanonicalInventoryEvent[]
+  labCoaRecords               LabCoaRecord[]
 
   @@schema("shared")
 }
@@ -203,6 +204,8 @@ model User {
   witnessedDestructions       CannabisDestructionLog[]  @relation("WitnessDestructionUser")
   secondWitnessedDestructions CannabisDestructionLog[]  @relation("SecondWitnessDestructionUser")
   recordedCanonicalEvents     CanonicalInventoryEvent[] @relation("CanonicalEventRecordedByUser")
+  recordedLabCoas             LabCoaRecord[]            @relation("LabCoaRecordedByUser")
+  qapReleasedLots             CannabisLot[]             @relation("QapReleasedLots")
 
   @@schema("shared")
 }
@@ -1260,10 +1263,17 @@ model CannabisLot {
   totalThcMg              BigInt?                                // Total mg THC for CRA B300 extract excise duty & s. 101.3 <= 1,000 mg container cap
   isGrownOnSite           Boolean                   @default(true) // Tracks s. 21(3) unlimited on-site micro-processing exemption eligibility
   nncpNoticeId            String?                                // Mandatory 60-day NNCP notice ID for extracts (dried/fresh exempt under s. 244)
+  nncpSubmittedAt         DateTime?                              // 60-day Health Canada NNCP submission timestamp (s. 244)
+  pcpDocumentStorageKey   String?                                // Private R2 Preventive Control Plan key (s. 88.94)
+  pcpSha256Hash           String?
+  releaseProductClass     String?                                // Explicit CannabisReleaseProductClass (mandatory for PACKAGED_RETAIL_UNIT)
   storageLocationId       String?                   @db.Uuid
   storageLocation         StorageLocation?          @relation(fields: [organizationId, storageLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
   complianceHold          Boolean                   @default(false)
-  labCoaStorageKey        String?                   // Stored in R2_PRIVATE_EVIDENCE_BUCKET
+  labCoaStorageKey        String?                   // Synced with chronologically latest LabCoaRecord in R2_PRIVATE_EVIDENCE_BUCKET
+  qapReleasedAt           DateTime?
+  qapReleasedByUserId     String?                   @db.Uuid
+  qapReleasedByUser       User?                     @relation("QapReleasedLots", fields: [qapReleasedByUserId], references: [id])
   version                 Int                       @default(1)
   createdAt               DateTime                  @default(now())
   updatedAt               DateTime                  @updatedAt
@@ -1272,6 +1282,7 @@ model CannabisLot {
   runOutputs              ProductionRunOutput[]
   destructionLogs         CannabisDestructionLog[]
   canonicalEvents         CanonicalInventoryEvent[]
+  labCoaRecords           LabCoaRecord[]
   custodyHistory          CustodyEvent[]
   expenses                Expense[]
 
@@ -1425,5 +1436,32 @@ model CanonicalInventoryEvent {
   @@index([organizationId, occurredAt])
   @@index([organizationId, ctlsReportingCategory, occurredAt])
   @@index([cannabisLotId, occurredAt])
+  @@schema("cannabis")
+}
+
+// Append-only Lab Certificate of Analysis (CoA) history supporting 7-year GMP audit retention
+model LabCoaRecord {
+  id                   String       @id @default(uuid()) @db.Uuid
+  organizationId       String       @db.Uuid
+  organization         Organization @relation(fields: [organizationId], references: [id])
+  cannabisLotId        String       @db.Uuid
+  cannabisLot          CannabisLot  @relation(fields: [organizationId, cannabisLotId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  coaStorageKey        String
+  coaSha256Hash        String?
+  coaCertificateNumber String
+  labName              String
+  thcPctBps            Int?
+  terpenePctBps        Int?
+  moisturePctBps       Int?
+  microbialPass        Boolean?
+  heavyMetalsPass      Boolean?
+  pesticidesPass       Boolean?
+  testedAt             DateTime
+  recordedByUserId     String       @db.Uuid
+  recordedByUser       User         @relation("LabCoaRecordedByUser", fields: [recordedByUserId], references: [id])
+  createdAt            DateTime     @default(now())
+
+  @@unique([organizationId, id])
+  @@index([organizationId, cannabisLotId, testedAt, createdAt, id])
   @@schema("cannabis")
 }
