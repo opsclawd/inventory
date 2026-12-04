@@ -1417,7 +1417,14 @@ DO $$
 DECLARE
   v_inherited_role text;
   v_owned_object text;
+  v_current_is_super boolean;
+  v_erp_is_super boolean;
 BEGIN
+  SELECT rolsuper
+    INTO v_current_is_super
+    FROM pg_catalog.pg_roles
+   WHERE rolname = current_user;
+
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'erp_app_user') THEN
     SELECT r.rolname
       INTO v_inherited_role
@@ -1457,11 +1464,29 @@ BEGIN
       RAISE EXCEPTION 'Refusing migration: runtime role erp_app_user owns function "%".', v_owned_object;
     END IF;
   ELSE
-    CREATE ROLE erp_app_user LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+    IF COALESCE(v_current_is_super, false) THEN
+      CREATE ROLE erp_app_user LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+    ELSE
+      CREATE ROLE erp_app_user LOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+    END IF;
+  END IF;
+
+  IF COALESCE(v_current_is_super, false) THEN
+    ALTER ROLE erp_app_user LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+  ELSE
+    ALTER ROLE erp_app_user LOGIN NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+  END IF;
+
+  SELECT rolsuper
+    INTO v_erp_is_super
+    FROM pg_catalog.pg_roles
+   WHERE rolname = 'erp_app_user';
+
+  IF COALESCE(v_erp_is_super, true) THEN
+    RAISE EXCEPTION 'Refusing migration: runtime role erp_app_user must be NOSUPERUSER.';
   END IF;
 END $$;
 
-ALTER ROLE erp_app_user LOGIN NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
 ALTER ROLE erp_app_user SET plan_cache_mode = 'force_custom_plan';
 
 REVOKE ALL ON SCHEMA "shared", "salvage", "cannabis" FROM PUBLIC;
