@@ -70,6 +70,7 @@ enum ExpenseCategory {
   LAB_COA_TESTING_FEE
   PROCESSING_SOLVENTS_AND_CONSUMABLES
   EXCISE_STAMP_AND_DUTY
+  FACILITY_RETROFIT_CAPEX
   PARTNER_PROFIT_DRAW                 // Realized-profit partner draw gated by RULE-PAY-002 & RULE-PAY-003
   PARTNER_TIME_LOG_MEMO               // Zero-cash descriptive partner time log memo (no float/bank/profit impact)
 
@@ -1271,6 +1272,7 @@ model CannabisLot {
   storageLocation         StorageLocation?          @relation(fields: [organizationId, storageLocationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
   complianceHold          Boolean                   @default(false)
   labCoaStorageKey        String?                   // Synced with chronologically latest LabCoaRecord in R2_PRIVATE_EVIDENCE_BUCKET
+  macroPhotoUrls          String[]                  @default([]) // Sanitized public R2 macro flower URLs ({organizationId}/media/{uuid}.webp)
   qapReleasedAt           DateTime?
   qapReleasedByUserId     String?                   @db.Uuid
   qapReleasedByUser       User?                     @relation("QapReleasedLots", fields: [qapReleasedByUserId], references: [id])

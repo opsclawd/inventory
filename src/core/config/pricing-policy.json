@@ -176,6 +176,44 @@
     "biomassToCrudeExtractYieldMaxPct": 0.25,
     "crudeToDistillateRefinementYieldMinPct": 0.65,
     "crudeToDistillateRefinementYieldMaxPct": 0.88,
-    "maxUnaccountedVarianceAlertPct": 0.02
+    "maxUnaccountedVarianceAlertPct": 0.02,
+    "commercialScoreboard": {
+      "takeoverCutoffDate": "2027-10-31",
+      "targetCureMoisturePctBps": 1150,
+      "targetCureMoistureToleranceBps": 100,
+      "buyoutPriceCadMinor": 60000000,
+      "buyoutCreditShareBps": 10000,
+      "assumedWholesalePricePerGramCadMinor": 350,
+      "capexExpenseCategories": ["FACILITY_RETROFIT_CAPEX"],
+      "capexDescriptionTags": ["[CAPEX]", "[RETROFIT]"],
+      "rooms": {
+        "ROOM_124": {
+          "displayName": "Room 124",
+          "fixtureCount": 40,
+          "canopySqFt": 800,
+          "plannedCyclesBeforeCutoff": 4
+        },
+        "ROOM_115": {
+          "displayName": "Room 115",
+          "fixtureCount": 36,
+          "canopySqFt": 720,
+          "plannedCyclesBeforeCutoff": 4
+        },
+        "ROOM_C": {
+          "displayName": "Room C",
+          "fixtureCount": 24,
+          "canopySqFt": 480,
+          "plannedCyclesBeforeCutoff": 4
+        }
+      },
+      "gate2Targets": {
+        "minCumulativeDryKg": 300,
+        "minFirstPassMicrobialRateBps": 9000,
+        "maxOperatingCostPerGramCadMinor": 150,
+        "minOperatingEbitdaCadMinor": 30000000,
+        "minAvgThcPctBps": 2400,
+        "minGramsPerLight": 900
+      }
+    }
   }
 }
