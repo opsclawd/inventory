@@ -88,6 +88,30 @@ function normalizeManualCode(raw: string): string | null {
   return trimmed.toUpperCase();
 }
 
+function isBrowserInsecureContext(): boolean {
+  return typeof window !== 'undefined' && window.isSecureContext === false;
+}
+
+function resolveCameraErrorMessage(err: unknown): string {
+  const errName =
+    err instanceof Error
+      ? err.name
+      : typeof (err as { name?: unknown } | null)?.name === 'string'
+        ? (err as { name: string }).name
+        : '';
+
+  if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+    return 'Camera permission was denied. Allow camera access in browser settings (HTTPS required on mobile), or use manual barcode entry below.';
+  }
+  if (errName === 'SecurityError') {
+    return 'Camera access was blocked because a secure HTTPS connection is required. Manual barcode entry remains active below.';
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return `Camera unavailable (${err.message}). Manual barcode input remains active.`;
+  }
+  return 'Camera permission denied or unavailable. Manual barcode input remains active.';
+}
+
 /**
  * Gloved-friendly, WCAG 2.2 AA accessible QR/Barcode scanner (`NFR-ACC-01`) wrapping
  * `@zxing/browser` with a deterministic manual/simulated fallback form
@@ -110,6 +134,7 @@ export function QrScannerInput({
   const [manualValue, setManualValue] = useState(initialCode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('IDLE');
+  const [isInsecureContext, setIsInsecureContext] = useState(false);
   const [statusMessage, setStatusMessage] = useState(
     'Ready. Enter a barcode or start the camera scanner.',
   );
@@ -167,6 +192,7 @@ export function QrScannerInput({
 
   useEffect(() => {
     isMountedRef.current = true;
+    setIsInsecureContext(isBrowserInsecureContext());
     return () => {
       isMountedRef.current = false;
       stopCameraInternal();
@@ -247,6 +273,16 @@ export function QrScannerInput({
     stopCameraInternal();
     const sessionId = ++cameraSessionRef.current;
 
+    if (isBrowserInsecureContext()) {
+      setIsInsecureContext(true);
+      setCameraStatus('ERROR');
+      setStatusTone('ERROR');
+      setStatusMessage(
+        'HTTPS is required for mobile camera QR scanning. Open this app over HTTPS, or use manual barcode entry below.',
+      );
+      return;
+    }
+
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
@@ -255,7 +291,7 @@ export function QrScannerInput({
       setCameraStatus('ERROR');
       setStatusTone('ERROR');
       setStatusMessage(
-        'Camera hardware is unavailable in this browser. Use the manual barcode field below.',
+        'Camera hardware is unavailable in this browser (HTTPS and camera permissions are required for mobile QR scanning). Manual barcode entry remains active below.',
       );
       return;
     }
@@ -336,13 +372,9 @@ export function QrScannerInput({
       if (!isMountedRef.current || cameraSessionRef.current !== sessionId) {
         return;
       }
-      const message =
-        err instanceof Error && err.message.trim().length > 0
-          ? `Camera unavailable (${err.message}). Manual barcode input remains active.`
-          : 'Camera permission denied or unavailable. Manual barcode input remains active.';
       setCameraStatus('ERROR');
       setStatusTone('ERROR');
-      setStatusMessage(message);
+      setStatusMessage(resolveCameraErrorMessage(err));
     }
   }, [
     busy,
@@ -458,6 +490,27 @@ export function QrScannerInput({
           <span>{isCameraRunning ? 'Stop camera' : 'Start camera'}</span>
         </button>
       </div>
+
+      {isInsecureContext ? (
+        <div
+          role="note"
+          data-testid="qr-insecure-context-notice"
+          style={{
+            backgroundColor: '#FEF2F2',
+            borderColor: '#991B1B',
+            color: '#991B1B',
+            borderWidth: '2px',
+            borderStyle: 'solid',
+            borderRadius: '8px',
+            padding: '10px 14px',
+            fontSize: '15px',
+            fontWeight: 600,
+          }}
+        >
+          HTTPS is required for mobile camera QR scanning. Manual barcode entry
+          below remains fully functional.
+        </div>
+      ) : null}
 
       <video
         ref={videoRef}
