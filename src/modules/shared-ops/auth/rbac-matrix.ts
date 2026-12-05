@@ -231,6 +231,9 @@ export type CapabilityId =
   | 'FR-CAN-04:export'
   | 'FR-CAN-04:read-summary'
   // Internal membership administration (ARCHITECT_CFO only)
+  | 'AUTH-MEMBERSHIP:list'
+  | 'AUTH-MEMBERSHIP:update-role'
+  | 'AUTH-MEMBERSHIP:onboard'
   | 'AUTH-MEMBERSHIP:deactivate'
   | 'AUTH-MEMBERSHIP:reactivate';
 
@@ -1170,6 +1173,30 @@ export const CAPABILITY_METADATA: Readonly<
   },
 
   // Internal membership lifecycle administration
+  'AUTH-MEMBERSHIP:list': {
+    id: 'AUTH-MEMBERSHIP:list',
+    requirementId: 'AUTH-MEMBERSHIP',
+    action: 'list',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'AUTH-MEMBERSHIP:update-role': {
+    id: 'AUTH-MEMBERSHIP:update-role',
+    requirementId: 'AUTH-MEMBERSHIP',
+    action: 'update-role',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'AUTH-MEMBERSHIP:onboard': {
+    id: 'AUTH-MEMBERSHIP:onboard',
+    requirementId: 'AUTH-MEMBERSHIP',
+    action: 'onboard',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
   'AUTH-MEMBERSHIP:deactivate': {
     id: 'AUTH-MEMBERSHIP:deactivate',
     requirementId: 'AUTH-MEMBERSHIP',
@@ -1311,6 +1338,9 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-04:update',
     'FR-CAN-04:delete',
     'FR-CAN-04:export',
+    'AUTH-MEMBERSHIP:list',
+    'AUTH-MEMBERSHIP:update-role',
+    'AUTH-MEMBERSHIP:onboard',
     'AUTH-MEMBERSHIP:deactivate',
     'AUTH-MEMBERSHIP:reactivate',
   ]),

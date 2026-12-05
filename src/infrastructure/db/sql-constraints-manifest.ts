@@ -96,6 +96,16 @@ export const EXPECTED_INCREMENTAL_SECURITY_DEFINER_HELPERS: readonly SecurityDef
       name: 'resolve_edge_token_by_hash',
       signatureArgs: 'text',
     },
+    {
+      schema: 'shared',
+      name: 'sync_user_mfa_enrolled',
+      signatureArgs: 'boolean',
+    },
+    {
+      schema: 'shared',
+      name: 'onboard_user_to_current_org',
+      signatureArgs: 'p_user_id uuid, p_email text',
+    },
   ];
 
 export const EXPECTED_TABLES: readonly TableSecuritySpec[] = [
@@ -2396,6 +2406,125 @@ export function validateIssue27MigrationSql(
         `Containment policy "${pol.policyName}" on "${pol.schema}"."${pol.table}" must use AS RESTRICTIVE FOR ${pol.command} with "shared"."current_role"() IS DISTINCT FROM 'EDGE_GATEWAY'.`,
       );
     }
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue39MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 39 migration SQL is empty or missing.'],
+    };
+  }
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 39 migration SQL contains only comments.'],
+    };
+  }
+
+  const statements = splitSqlStatements(sql);
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push('Forbidden auth.jwt() reference detected in Issue 39 migration.');
+  }
+  if (
+    /DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    )
+  ) {
+    errors.push('Issue 39 migration must never weaken ROW LEVEL SECURITY.');
+  }
+  if (/ALTER\s+DEFAULT\s+PRIVILEGES|ON\s+ALL\s+TABLES/i.test(sql)) {
+    errors.push(
+      'Issue 39 migration must not add broad default or all-table grants.',
+    );
+  }
+  if (
+    /GRANT\s+(?:ALL|INSERT|DELETE|UPDATE\s*\([^)]*"mfaEnrolled")[^;]*ON\s+(?:TABLE\s+)?"?shared"?\."?User"?/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Issue 39 migration must never grant direct INSERT/DELETE/mfaEnrolled UPDATE on shared."User" to erp_app_user.',
+    );
+  }
+
+  const syncFn = extractFunctionBlock(sql, 'shared', 'sync_user_mfa_enrolled');
+  if (
+    !syncFn ||
+    !/\bSECURITY\s+DEFINER\b/i.test(syncFn) ||
+    !/SET\s+search_path\s*=\s*''/i.test(syncFn) ||
+    !/"shared"\."current_user_id"\(\)/i.test(syncFn) ||
+    !/EDGE_GATEWAY/i.test(syncFn)
+  ) {
+    errors.push(
+      'Missing or unhardened SECURITY DEFINER helper "shared"."sync_user_mfa_enrolled".',
+    );
+  }
+
+  const syncRevoke = statements.some(
+    (stmt) =>
+      /^REVOKE\s+ALL\s+ON\s+FUNCTION\b/i.test(stmt) &&
+      /\bFROM\s+PUBLIC\b/i.test(stmt) &&
+      /"?shared"?\."?sync_user_mfa_enrolled"?\s*\(\s*boolean\s*\)/i.test(stmt),
+  );
+  const syncGrant = statements.some(
+    (stmt) =>
+      /^GRANT\s+EXECUTE\s+ON\s+FUNCTION\b/i.test(stmt) &&
+      /\bTO\s+erp_app_user\b/i.test(stmt) &&
+      /"?shared"?\."?sync_user_mfa_enrolled"?\s*\(\s*boolean\s*\)/i.test(stmt),
+  );
+  if (!syncRevoke || !syncGrant) {
+    errors.push(
+      'Helper "shared"."sync_user_mfa_enrolled(boolean)" must REVOKE ALL FROM PUBLIC and GRANT EXECUTE TO erp_app_user.',
+    );
+  }
+
+  const onboardFn = extractFunctionBlock(
+    sql,
+    'shared',
+    'onboard_user_to_current_org',
+  );
+  if (
+    !onboardFn ||
+    !/\bSECURITY\s+DEFINER\b/i.test(onboardFn) ||
+    !/SET\s+search_path\s*=\s*''/i.test(onboardFn) ||
+    !/"shared"\."current_org_id"\(\)/i.test(onboardFn) ||
+    !/"shared"\."current_user_id"\(\)/i.test(onboardFn) ||
+    !/ARCHITECT_CFO/i.test(onboardFn) ||
+    !/MEMBERSHIP_ONBOARDED/i.test(onboardFn)
+  ) {
+    errors.push(
+      'Missing or unhardened SECURITY DEFINER helper "shared"."onboard_user_to_current_org".',
+    );
+  }
+
+  const onboardRevoke = statements.some(
+    (stmt) =>
+      /^REVOKE\s+ALL\s+ON\s+FUNCTION\b/i.test(stmt) &&
+      /\bFROM\s+PUBLIC\b/i.test(stmt) &&
+      /"?shared"?\."?onboard_user_to_current_org"?\s*\(/i.test(stmt),
+  );
+  const onboardGrant = statements.some(
+    (stmt) =>
+      /^GRANT\s+EXECUTE\s+ON\s+FUNCTION\b/i.test(stmt) &&
+      /\bTO\s+erp_app_user\b/i.test(stmt) &&
+      /"?shared"?\."?onboard_user_to_current_org"?\s*\(/i.test(stmt),
+  );
+  if (!onboardRevoke || !onboardGrant) {
+    errors.push(
+      'Helper "shared"."onboard_user_to_current_org(...)" must REVOKE ALL FROM PUBLIC and GRANT EXECUTE TO erp_app_user.',
+    );
   }
 
   return {

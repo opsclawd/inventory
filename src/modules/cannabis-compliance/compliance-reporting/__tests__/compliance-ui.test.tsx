@@ -29,6 +29,15 @@ import type {
 
 const resolveAuthMock = vi.hoisted(() => vi.fn());
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+    replace: vi.fn(),
+    push: vi.fn(),
+  }),
+  redirect: vi.fn(),
+}));
+
 vi.mock('@/modules/shared-ops/auth', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('@/modules/shared-ops/auth')>();
