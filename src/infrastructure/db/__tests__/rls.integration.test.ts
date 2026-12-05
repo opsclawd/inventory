@@ -39,8 +39,15 @@ import {
   handleEdgeRollupsPost,
   IngestEdgeWebhookUseCase,
 } from '@/modules/facility-os';
+import { createAuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
 import { createPrismaAuthRepository } from '@/modules/shared-ops/auth/auth-context';
 import { handleHealthGet } from '@/modules/shared-ops/health/health-route.handler';
+import {
+  createPrismaStorageSecurityRepository,
+  handleStoragePresignDownloadGet,
+  handleStoragePresignUploadPost,
+  InMemoryStorageAdapter,
+} from '@/modules/shared-ops/storage';
 import { PHASE1A_SEED_IDS } from '../../../../prisma/seed';
 
 function requirePostgresUrl(envName: 'TEST_DATABASE_URL' | 'DIRECT_URL'): string {
@@ -2290,5 +2297,233 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
     `;
     expect(gucCheck[0]?.currentUser).toBe('erp_app_user');
     expect(gucCheck[0]?.orgId).toBeNull();
+  });
+
+  it('16. Issue #38: enforces erp_app_user RLS cross-tenant upload/download presign rejection, per-record ownership, and immediate revocation denial', async () => {
+    const securityRepo = createPrismaStorageSecurityRepository({
+      prisma: runtimePrisma,
+    });
+    const storage = new InMemoryStorageAdapter({
+      securityRepository: securityRepo,
+    });
+
+    const cfoCannabisSession = createAuthSessionContext({
+      userId: CFO_USER,
+      activeOrganizationId: CANNABIS_ORG,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      role: UserRole.ARCHITECT_CFO,
+      activeMemberships: [
+        {
+          membershipId: randomUUID(),
+          organizationId: CANNABIS_ORG,
+          organizationSlug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationName: 'Cannabis Nursery',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.ARCHITECT_CFO,
+          isDefaultWorkspace: false,
+        },
+      ],
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+
+    const cfoSalvageSession = createAuthSessionContext({
+      userId: CFO_USER,
+      activeOrganizationId: SALVAGE_ORG,
+      activeOrganizationType: OrganizationType.SALVAGE_AND_EXPORT,
+      role: UserRole.ARCHITECT_CFO,
+      activeMemberships: [
+        {
+          membershipId: randomUUID(),
+          organizationId: SALVAGE_ORG,
+          organizationSlug: 'ORG_SALVAGE_EXPORT',
+          organizationName: 'Salvage Export',
+          organizationType: OrganizationType.SALVAGE_AND_EXPORT,
+          role: UserRole.ARCHITECT_CFO,
+          isDefaultWorkspace: true,
+        },
+      ],
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+
+    // 1. Seed a CannabisStrain + CannabisLot in CANNABIS_ORG
+    const strainId = randomUUID();
+    const cannabisLotId = randomUUID();
+    await withTenantTransaction(
+      runtimePrisma,
+      {
+        organizationId: CANNABIS_ORG,
+        userId: CFO_USER,
+        role: UserRole.ARCHITECT_CFO,
+      },
+      async (tx) => {
+        await tx.cannabisStrain.create({
+          data: {
+            id: strainId,
+            organizationId: CANNABIS_ORG,
+            name: `R2 Strain ${strainId.slice(0, 8)}`,
+          },
+        });
+        await tx.cannabisLot.create({
+          data: {
+            id: cannabisLotId,
+            organizationId: CANNABIS_ORG,
+            lotBarcode: `R2-LOT-${cannabisLotId.slice(0, 8)}`,
+            strainId,
+            lotStage: CannabisLotStage.DRIED_FLOWER,
+            netMassTenthGrams: 5000,
+          },
+        });
+      },
+    );
+
+    // 2. Presign + PUT + Confirm CoA in CANNABIS_ORG persists PRIVATE_EVIDENCE_UPLOADED under RLS
+    const presignRes = await handleStoragePresignUploadPost(
+      new Request('https://erp.example.com/api/storage/presign-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presign',
+          domain: 'coa',
+          entityId: cannabisLotId,
+          contentType: 'application/pdf',
+          contentLength: 16,
+        }),
+      }),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(presignRes.status).toBe(200);
+    const presignJson = (await presignRes.json()) as { storageKey: string };
+
+    storage.simulatePresignedPut(
+      presignJson.storageKey,
+      new TextEncoder().encode('%PDF-1.4\nrls-test'),
+      'application/pdf',
+      'PRIVATE_EVIDENCE',
+    );
+
+    // Before confirm, download fails closed with 403 STORAGE_KEY_FORBIDDEN
+    const unconfirmedDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(unconfirmedDownload.status).toBe(403);
+
+    const confirmRes = await handleStoragePresignUploadPost(
+      new Request('https://erp.example.com/api/storage/presign-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'confirm',
+          domain: 'coa',
+          entityId: cannabisLotId,
+          storageKey: presignJson.storageKey,
+        }),
+      }),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(confirmRes.status).toBe(200);
+
+    // 3. Same-org download succeeds after confirm
+    const sameOrgDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(sameOrgDownload.status).toBe(200);
+
+    // 4. Cross-tenant (SALVAGE_ORG) download with CANNABIS_ORG key is rejected with 403
+    const crossOrgDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => cfoSalvageSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(crossOrgDownload.status).toBe(403);
+
+    // 5. Revoked membership is immediately denied
+    const revokedUserId = randomUUID();
+    const revokedMembershipId = randomUUID();
+    await ownerPrisma.user.create({
+      data: {
+        id: revokedUserId,
+        email: `revoked-r2-${revokedUserId.slice(0, 8)}@example.com`,
+        fullName: 'Revoked R2 User',
+        role: UserRole.CANNABIS_QAP_COMPLIANCE,
+        isActive: true,
+        mfaEnrolled: true,
+      },
+    });
+    await ownerPrisma.organizationMembership.create({
+      data: {
+        id: revokedMembershipId,
+        organizationId: CANNABIS_ORG,
+        userId: revokedUserId,
+        role: UserRole.CANNABIS_QAP_COMPLIANCE,
+        isDefaultWorkspace: true,
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: 'Issue #38 RLS revocation test',
+      },
+    });
+    const revokedSession = createAuthSessionContext({
+      userId: revokedUserId,
+      activeOrganizationId: CANNABIS_ORG,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+      activeMemberships: [
+        {
+          membershipId: revokedMembershipId,
+          organizationId: CANNABIS_ORG,
+          organizationSlug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationName: 'Cannabis Nursery',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.CANNABIS_QAP_COMPLIANCE,
+          isDefaultWorkspace: true,
+        },
+      ],
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+
+    const revokedDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => revokedSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(revokedDownload.status).toBe(403);
+
+    await ownerPrisma.organizationMembership.delete({
+      where: { id: revokedMembershipId },
+    });
   });
 });

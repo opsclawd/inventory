@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { UserRole } from '@prisma/client';
+import { R2PresignedUploader } from '@/app/components/R2PresignedUploader';
 import type {
   BuyoutScoreboardSnapshot,
   Gate2Recommendation,
@@ -845,7 +846,19 @@ export function ScoreboardClient(
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        {!isSummaryOnly && (
+                          <R2PresignedUploader
+                            domain="lot-photos"
+                            entityId={lot.lotId}
+                            label="Add Lot Macro Photo"
+                            testId={`lot-photo-uploader-${lot.lotBarcode}`}
+                            onUploadComplete={() => {
+                              void loadScoreboard(cutoffInput.trim());
+                            }}
+                            onUploadError={(msg) => setErrorMsg(msg)}
+                          />
+                        )}
                         {isReady ? (
                           <a
                             href={`/api/cannabis/lots/${encodeURIComponent(lot.lotId)}/spec-sheet`}

@@ -1,11 +1,16 @@
 import type { PrismaClient } from '@prisma/client';
+import type { IStoragePort } from '@/core/ports/storage.port';
 import {
   type TenantExecutionContext,
   withTenantTransaction,
 } from '@/infrastructure/db/tenant-transaction';
 import { translateTenantContextError } from '@/modules/shared-ops/auth';
+import { createStorageService } from '@/modules/shared-ops/storage';
 import { BuyoutScoreboardQueryService } from './buyout-scoreboard.query';
-import { LotSpecSheetService } from './lot-spec-sheet.generator';
+import {
+  LotSpecSheetService,
+  type LotSpecSheetPhotoLoader,
+} from './lot-spec-sheet.generator';
 import {
   CommercialScoreboardError,
   type ScoreboardCanonicalEventRecord,
@@ -488,10 +493,32 @@ export function createBuyoutScoreboardQueryService(options?: {
 export function createLotSpecSheetService(options?: {
   readonly prisma?: PrismaClient;
   readonly publicMediaOrigin?: string;
+  readonly storage?: IStoragePort;
+  readonly photoLoader?: LotSpecSheetPhotoLoader;
 }): LotSpecSheetService {
   const repository = createPrismaScoreboardRepository(options);
+  let lazyStorage: IStoragePort | undefined = options?.storage;
+
+  const photoLoader: LotSpecSheetPhotoLoader =
+    options?.photoLoader ??
+    (async (params) => {
+      try {
+        if (!lazyStorage) {
+          lazyStorage = createStorageService();
+        }
+        return await lazyStorage.getPublicMediaBytes({
+          actor: params.session,
+          organizationId: params.organizationId,
+          storageKey: params.storageKey,
+        });
+      } catch {
+        return null;
+      }
+    });
+
   return new LotSpecSheetService({
     repository,
     publicMediaOrigin: options?.publicMediaOrigin,
+    photoLoader,
   });
 }

@@ -10,7 +10,39 @@
 
 export const MAX_PRESIGNED_URL_TTL_SECONDS = 900 as const;
 export const DEFAULT_PRESIGNED_URL_TTL_SECONDS = 900 as const;
+export const DEFAULT_PRESIGNED_UPLOAD_TTL_SECONDS = 300 as const;
 export const MIN_PRESIGNED_URL_TTL_SECONDS = 1 as const;
+
+export const MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+export const ALLOWED_PRESIGNED_UPLOAD_MIME_TYPES = [
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const ALLOWED_LOT_PHOTO_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export type StorageUploadDomain =
+  | 'coa'
+  | 'pcp'
+  | 'lot-photos'
+  | 'destruction'
+  | 'expenses';
+
+export type PrivateEvidenceUploadDomain =
+  | 'coa'
+  | 'pcp'
+  | 'destruction'
+  | 'expenses';
+
+export type StorageBucketClassification = 'PUBLIC_MEDIA' | 'PRIVATE_EVIDENCE';
 
 export type StorageErrorCode =
   | 'STORAGE_KEY_FORBIDDEN'
@@ -107,6 +139,52 @@ export interface CreatePrivateEvidencePresignedUrlInput {
   readonly auditContext?: StorageAuditContext;
 }
 
+export interface CreatePresignedUploadUrlInput {
+  readonly actor: StorageActorContext;
+  readonly organizationId: string;
+  readonly domain: StorageUploadDomain;
+  readonly entityId: string;
+  readonly contentType: string;
+  readonly contentLength: number;
+  readonly ttlSeconds?: number;
+  readonly auditContext?: StorageAuditContext;
+}
+
+export interface CreatePresignedUploadUrlResult {
+  readonly uploadUrl: string;
+  readonly storageKey: string;
+  readonly bucketClassification: StorageBucketClassification;
+  readonly expiresInSeconds: number;
+  readonly requiredHeaders: Readonly<Record<string, string>>;
+  readonly publicUrl?: string;
+}
+
+export interface ConfirmPresignedUploadInput {
+  readonly actor: StorageActorContext;
+  readonly organizationId: string;
+  readonly domain: StorageUploadDomain;
+  readonly entityId: string;
+  readonly storageKey: string;
+  readonly declaredSha256Hash?: string;
+  readonly auditContext?: StorageAuditContext;
+}
+
+export interface ConfirmPresignedUploadResult {
+  readonly storageKey: string;
+  readonly bucketClassification: StorageBucketClassification;
+  readonly sha256Hash: string | null;
+  readonly byteLength: number;
+  readonly contentType: string;
+  readonly confirmedAt: string;
+  readonly publicUrl?: string;
+}
+
+export interface GetPublicMediaBytesInput {
+  readonly actor: StorageActorContext;
+  readonly organizationId: string;
+  readonly storageKey: string;
+}
+
 /**
  * Segregated object storage port enforcing strict public-media vs. private-evidence
  * isolation, tenant key prefixing (`{organizationId}/...`), EXIF GPS stripping,
@@ -120,4 +198,11 @@ export interface IStoragePort {
   createPrivateEvidencePresignedUrl(
     input: CreatePrivateEvidencePresignedUrlInput,
   ): Promise<string>;
+  createPresignedUploadUrl(
+    input: CreatePresignedUploadUrlInput,
+  ): Promise<CreatePresignedUploadUrlResult>;
+  confirmPresignedUpload(
+    input: ConfirmPresignedUploadInput,
+  ): Promise<ConfirmPresignedUploadResult>;
+  getPublicMediaBytes(input: GetPublicMediaBytesInput): Promise<Uint8Array | null>;
 }

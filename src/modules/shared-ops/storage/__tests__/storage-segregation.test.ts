@@ -2084,6 +2084,18 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
         async createPrivatePresignedGetUrl() {
           return `${DEFAULT_IN_MEMORY_PRIVATE_BASE_URL}/${storageKey}?X-InMemory-Signature=1`;
         },
+        async createPresignedPutUrl() {
+          return `${DEFAULT_IN_MEMORY_PRIVATE_BASE_URL}/${storageKey}?X-InMemory-Put-Signature=1`;
+        },
+        async headObjectMetadata() {
+          return null;
+        },
+        async getPrivateEvidenceBytes() {
+          return null;
+        },
+        async getPublicMediaBytes() {
+          return null;
+        },
       };
 
       const { StorageService } = await import('@/modules/shared-ops/storage');

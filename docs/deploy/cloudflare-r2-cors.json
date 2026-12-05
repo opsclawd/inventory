@@ -1,0 +1,18 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://<your-production-domain>",
+      "https://<your-staging-domain>",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": [
+      "Content-Type",
+      "Content-Length",
+      "If-None-Match",
+      "If-Match"
+    ],
+    "ExposeHeaders": ["ETag", "Content-Length", "Content-Type"],
+    "MaxAgeSeconds": 3600
+  }
+]

@@ -1511,5 +1511,107 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       );
       expect(unauthRes.status).toBe(401);
     });
+
+    it('accepts {orgId}/lot-photos/{lotId}/{uuid} URLs, rejects private domains, and embeds JPEG XObjects into PDF', async () => {
+      const lotId = '88888888-8888-4888-8888-888888888888';
+      const photoUuid = '99999999-9999-4999-8999-999999999999';
+      const lotPhotoUrl = `https://media.example.com/${ORG_ID}/lot-photos/${lotId}/${photoUuid}`;
+
+      expect(
+        validatePublicMacroPhotoUrls([lotPhotoUrl], ORG_ID, {
+          publicMediaOrigin: 'https://media.example.com',
+        }),
+      ).toEqual([lotPhotoUrl]);
+
+      expect(() =>
+        validatePublicMacroPhotoUrls(
+          [`https://media.example.com/${ORG_ID}/coa/${lotId}/${photoUuid}`],
+          ORG_ID,
+          { publicMediaOrigin: 'https://media.example.com' },
+        ),
+      ).toThrow(CommercialScoreboardError);
+
+      const { default: sharpLib } = await import('sharp');
+      const pngBytes = new Uint8Array(
+        await sharpLib({
+          create: {
+            width: 32,
+            height: 24,
+            channels: 3,
+            background: { r: 24, g: 120, b: 64 },
+          },
+        })
+          .png()
+          .toBuffer(),
+      );
+
+      const releasedLot = makeLot({
+        id: lotId,
+        lotBarcode: 'LOT-2027-PHOTO',
+        macroPhotoUrls: [lotPhotoUrl],
+      });
+      const coa = makeCoa({
+        id: 'coa-photo-1',
+        cannabisLotId: lotId,
+        coaStorageKey: `${ORG_ID}/coa/${lotId}/${photoUuid}`,
+      });
+      const org = makeOrg();
+      const fakeRepo: ScoreboardRepository = {
+        async withTenantTransaction(_ctx, fn) {
+          return fn({
+            async loadScoreboardData() {
+              return {
+                organization: org,
+                lots: [releasedLot],
+                productionRuns: [],
+                canonicalEvents: [],
+                labCoaRecords: [coa],
+                expenses: [],
+              };
+            },
+            async loadLotSpecSheetSource() {
+              return {
+                organization: org,
+                lot: releasedLot,
+                latestCoa: coa,
+                harvestChopAt: new Date('2027-05-01T10:00:00.000Z'),
+                cureCompletedAt: new Date('2027-05-12T10:00:00.000Z'),
+              };
+            },
+          });
+        },
+      };
+
+      let loaderCalls = 0;
+      const specService = new LotSpecSheetService({
+        repository: fakeRepo,
+        publicMediaOrigin: 'https://media.example.com',
+        photoLoader: async ({ storageKey }) => {
+          loaderCalls += 1;
+          expect(storageKey).toBe(`${ORG_ID}/lot-photos/${lotId}/${photoUuid}`);
+          return pngBytes;
+        },
+      });
+
+      const qapSession = makeSession({
+        userId: QAP_USER_ID,
+        role: UserRole.CANNABIS_QAP_COMPLIANCE,
+        aal: 'aal2',
+      });
+      const sheet = await specService.generateForLot(qapSession, { lotId });
+      expect(loaderCalls).toBe(1);
+
+      const pdfText = Buffer.from(sheet.pdfBytes).toString('latin1');
+      expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+      expect(pdfText).toContain('/Subtype /Image');
+      expect(pdfText).toContain('/Filter /DCTDecode');
+      expect(pdfText).toContain('/Im1 Do');
+
+      const doc = await pdfjs.getDocument({
+        data: sheet.pdfBytes,
+        verbosity: 0,
+      }).promise;
+      expect(doc.numPages).toBe(1);
+    });
   });
 });

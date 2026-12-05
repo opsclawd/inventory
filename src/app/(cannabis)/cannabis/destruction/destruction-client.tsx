@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CannabisDestructionStream, UserRole } from '@prisma/client';
 import { QrScannerInput } from '@/app/components/QrScannerInput';
+import { R2PresignedUploader } from '@/app/components/R2PresignedUploader';
 import type {
   CannabisDestructionLogSummary,
   DestructionOverviewResult,
@@ -251,55 +252,45 @@ export function DestructionClient({
     [lots],
   );
 
-  const handlePhotoUpload = useCallback(
-    async (event: React.ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      if (!file) return;
-      setBusy(true);
-      setFeedback(null);
-      try {
-        const key = generateClientUuid();
-        const formData = new FormData();
-        formData.append(
-          'metadata',
-          JSON.stringify({
-            action: 'upload-evidence',
-            idempotencyKey: key,
-          }),
-        );
-        formData.append('file', file);
-
-        const response = await fetch('/api/cannabis/destruction', {
-          method: 'POST',
-          headers: {
-            'Idempotency-Key': key,
-          },
-          body: formData,
-        });
-        const json = await response.json();
-        if (!response.ok) {
-          setFeedback({
-            tone: 'ERROR',
-            message: extractApiErrorMessage(json, 'Photo upload failed.'),
-          });
-          return;
-        }
-        setEvidencePhotoStorageKey(json.storageKey ?? '');
-        setFeedback({
-          tone: 'SUCCESS',
-          message: `Evidence photo uploaded to private R2 (${json.storageKey}).`,
-        });
-      } catch {
+  const handleViewWitnessPhoto = useCallback(async (storageKey: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const params = new URLSearchParams({
+        key: storageKey,
+        ttlSeconds: '900',
+      });
+      const response = await fetch(
+        `/api/storage/presign-download?${params.toString()}`,
+        { method: 'GET', cache: 'no-store' },
+      );
+      const json = await response.json();
+      if (!response.ok) {
         setFeedback({
           tone: 'ERROR',
-          message: 'Network error uploading destruction evidence photo.',
+          message: extractApiErrorMessage(
+            json,
+            'Failed to generate presigned witness photo URL.',
+          ),
         });
-      } finally {
-        setBusy(false);
+        return;
       }
-    },
-    [],
-  );
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(json.presignedUrl, '_blank', 'noopener,noreferrer');
+      }
+      setFeedback({
+        tone: 'SUCCESS',
+        message: `Issued audited ${json.expiresInSeconds}s presigned URL for witness photo.`,
+      });
+    } catch {
+      setFeedback({
+        tone: 'ERROR',
+        message: 'Network error generating presigned witness photo URL.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   const handleSubmitDestruction = useCallback(
     async (e: React.FormEvent) => {
@@ -753,17 +744,25 @@ export function DestructionClient({
                 />
               </label>
 
-              <label style={{ display: 'block', fontWeight: 700 }}>
-                Private R2 Evidence Photo (Required for WHOLE_PLANTS &amp;
-                OTHER_CANNABIS)
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  data-testid="destruction-photo-input"
-                  onChange={handlePhotoUpload}
-                  style={TOUCH_INPUT_STYLE}
+              {selectedLot ? (
+                <R2PresignedUploader
+                  domain="destruction"
+                  entityId={selectedLot.id}
+                  label="Private R2 Evidence Photo (Required for WHOLE_PLANTS & OTHER_CANNABIS)"
+                  disabled={busy}
+                  testId="destruction-photo-input"
+                  onUploadComplete={(result) => {
+                    setEvidencePhotoStorageKey(result.storageKey);
+                    setFeedback({
+                      tone: 'SUCCESS',
+                      message: `Evidence photo uploaded to private R2 (${result.storageKey}).`,
+                    });
+                  }}
+                  onUploadError={(message) =>
+                    setFeedback({ tone: 'ERROR', message })
+                  }
                 />
-              </label>
+              ) : null}
               {evidencePhotoStorageKey && (
                 <p
                   data-testid="uploaded-photo-key"
@@ -841,6 +840,33 @@ export function DestructionClient({
                   >
                     s. 229 Attestation: {log.attestationStatement}
                   </p>
+                )}
+                {log.evidencePhotoStorageKey && (
+                  <div style={{ marginTop: '8px' }}>
+                    <button
+                      type="button"
+                      data-testid={`view-witness-photo-${log.id}`}
+                      onClick={() =>
+                        void handleViewWitnessPhoto(
+                          log.evidencePhotoStorageKey!,
+                        )
+                      }
+                      disabled={busy}
+                      style={{
+                        minHeight: '44px',
+                        padding: '8px 14px',
+                        fontSize: '14px',
+                        fontWeight: 700,
+                        backgroundColor: '#FFFFFF',
+                        color: '#0F172A',
+                        border: '2px solid #0F172A',
+                        borderRadius: '8px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      View Witness Photo (900s Presigned)
+                    </button>
+                  </div>
                 )}
               </div>
             ))}

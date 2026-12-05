@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { R2PresignedUploader } from '@/app/components/R2PresignedUploader';
 import type {
   CashCustodyState,
   CurrencyCode,
@@ -240,6 +241,12 @@ export function ExpenseWorkspaceForm(
   const [receiptState, setReceiptState] =
     useState<ReceiptVerificationState>('VERIFIED_RECEIPT');
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptStorageKey, setReceiptStorageKey] = useState<string | null>(
+    null,
+  );
+  const [draftReceiptEntityId, setDraftReceiptEntityId] = useState<string>(() =>
+    generateIdempotencyKey(),
+  );
   const [voucherReason, setVoucherReason] = useState('');
   const [paidFromCustody, setPaidFromCustody] = useState<
     'SETTLED_ORIGIN_CORP_BANK' | 'HELD_IN_OPERATOR_FLOAT'
@@ -254,6 +261,8 @@ export function ExpenseWorkspaceForm(
   const [attachFilesByExpenseId, setAttachFilesByExpenseId] = useState<
     Record<string, File | null>
   >({});
+  const [attachStorageKeysByExpenseId, setAttachStorageKeysByExpenseId] =
+    useState<Record<string, string>>({});
   const [attachItcByExpenseId, setAttachItcByExpenseId] = useState<
     Record<string, string>
   >({});
@@ -408,9 +417,13 @@ export function ExpenseWorkspaceForm(
       ? 'PENDING_RECEIPT_UPLOAD'
       : receiptState;
 
-    if (effectiveReceiptState === 'VERIFIED_RECEIPT' && !receiptFile) {
+    if (
+      effectiveReceiptState === 'VERIFIED_RECEIPT' &&
+      !receiptStorageKey &&
+      !receiptFile
+    ) {
       setActionError(
-        'VERIFIED_RECEIPT requires selecting a receipt photo or PDF file.',
+        'VERIFIED_RECEIPT requires uploading a receipt photo or PDF file.',
       );
       triggerHapticFeedback('error');
       return;
@@ -452,6 +465,7 @@ export function ExpenseWorkspaceForm(
     const sig = JSON.stringify({
       org: organizationId,
       metadata,
+      receiptStorageKey,
       fileName: receiptFile?.name ?? null,
       fileSize: receiptFile?.size ?? null,
     });
@@ -480,7 +494,11 @@ export function ExpenseWorkspaceForm(
             'Content-Type': 'application/json',
             'Idempotency-Key': idempotencyKey,
           },
-          body: JSON.stringify({ ...metadata, idempotencyKey }),
+          body: JSON.stringify({
+            ...metadata,
+            ...(receiptStorageKey ? { receiptStorageKey } : {}),
+            idempotencyKey,
+          }),
         });
       }
 
@@ -502,6 +520,8 @@ export function ExpenseWorkspaceForm(
       setItcInput('');
       setVoucherReason('');
       setReceiptFile(null);
+      setReceiptStorageKey(null);
+      setDraftReceiptEntityId(generateIdempotencyKey());
       setCfoOverrideApproved(false);
       setCfoOverrideReason('');
       setActionSuccess(
@@ -525,9 +545,10 @@ export function ExpenseWorkspaceForm(
     }
     setActionError(null);
     setActionSuccess(null);
+    const storageKey = attachStorageKeysByExpenseId[expense.id];
     const file = attachFilesByExpenseId[expense.id];
-    if (!file) {
-      setActionError('Select a receipt photo or PDF before attaching.');
+    if (!storageKey && !file) {
+      setActionError('Upload a receipt photo or PDF before attaching.');
       triggerHapticFeedback('error');
       return;
     }
@@ -547,8 +568,9 @@ export function ExpenseWorkspaceForm(
     const sig = JSON.stringify({
       org: organizationId,
       metadata,
-      fileName: file.name,
-      fileSize: file.size,
+      storageKey: storageKey ?? null,
+      fileName: file?.name ?? null,
+      fileSize: file?.size ?? null,
     });
     const idempotencyKey = resolveIdempotentKey(
       attachAttemptRef,
@@ -558,14 +580,30 @@ export function ExpenseWorkspaceForm(
 
     setIsSubmitting(true);
     try {
-      const fd = new FormData();
-      fd.append('metadata', JSON.stringify({ ...metadata, idempotencyKey }));
-      fd.append('receipt', file);
-      const response = await fetchFn(endpointUrl, {
-        method: 'PATCH',
-        headers: { 'Idempotency-Key': idempotencyKey },
-        body: fd,
-      });
+      let response: Response;
+      if (storageKey) {
+        response = await fetchFn(endpointUrl, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': idempotencyKey,
+          },
+          body: JSON.stringify({
+            ...metadata,
+            receiptStorageKey: storageKey,
+            idempotencyKey,
+          }),
+        });
+      } else {
+        const fd = new FormData();
+        fd.append('metadata', JSON.stringify({ ...metadata, idempotencyKey }));
+        fd.append('receipt', file!);
+        response = await fetchFn(endpointUrl, {
+          method: 'PATCH',
+          headers: { 'Idempotency-Key': idempotencyKey },
+          body: fd,
+        });
+      }
       const data = await response.json();
       if (!response.ok) {
         setActionError(
@@ -576,6 +614,11 @@ export function ExpenseWorkspaceForm(
       }
       const result = data as AttachExpenseReceiptResult;
       attachAttemptRef.current = { key: generateIdempotencyKey(), sig: null };
+      setAttachStorageKeysByExpenseId((prev) => {
+        const next = { ...prev };
+        delete next[expense.id];
+        return next;
+      });
       setActionSuccess(
         `Attached verified receipt to "${result.expense.vendorName}" (ITC: ${formatCad(result.expense.itcReceivableCadMinor)}).`,
       );
@@ -747,10 +790,14 @@ export function ExpenseWorkspaceForm(
   ): Promise<void> => {
     setActionError(null);
     try {
-      const response = await fetchFn(
-        `${endpointUrl}?view=evidence&targetType=${targetType}&targetId=${targetId}`,
-        { method: 'GET', headers: { Accept: 'application/json' } },
-      );
+      const requestUrl =
+        targetType === 'expense'
+          ? `/api/storage/presign-download?domain=expenses&entityId=${encodeURIComponent(targetId)}`
+          : `${endpointUrl}?view=evidence&targetType=${targetType}&targetId=${targetId}`;
+      const response = await fetchFn(requestUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
       const data = await response.json();
       if (!response.ok) {
         setActionError(
@@ -758,8 +805,10 @@ export function ExpenseWorkspaceForm(
         );
         return;
       }
-      const presigned = data as PrivateEvidencePresignedUrlResult;
-      setEvidencePreviewUrl(presigned.url);
+      const presigned = data as Partial<PrivateEvidencePresignedUrlResult> & {
+        readonly presignedUrl?: string;
+      };
+      setEvidencePreviewUrl(presigned.presignedUrl ?? presigned.url ?? null);
     } catch {
       setActionError('Network error loading private evidence URL.');
     }
@@ -1374,18 +1423,20 @@ export function ExpenseWorkspaceForm(
               </fieldset>
 
               {receiptState === 'VERIFIED_RECEIPT' && (
-                <label style={{ fontWeight: 700 }}>
-                  Private Receipt Image / PDF
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                    data-testid="input-receipt-file"
-                    onChange={(e) =>
-                      setReceiptFile(e.target.files?.[0] ?? null)
-                    }
-                    style={{ ...TOUCH_INPUT_STYLE, marginTop: '4px' }}
-                  />
-                </label>
+                <R2PresignedUploader
+                  domain="expenses"
+                  entityId={draftReceiptEntityId}
+                  label="Private Receipt Image / PDF"
+                  disabled={isSubmitting}
+                  testId="input-receipt-file"
+                  fetchFn={fetchFn}
+                  onUploadComplete={(result) => {
+                    setReceiptFile(null);
+                    setReceiptStorageKey(result.storageKey);
+                    setActionError(null);
+                  }}
+                  onUploadError={(msg) => setActionError(msg)}
+                />
               )}
             </>
           )}
@@ -1582,17 +1633,25 @@ export function ExpenseWorkspaceForm(
                   <div style={{ fontSize: '13px', color: '#475569' }}>
                     Reason: {exp.voucherReason}
                   </div>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                    data-testid={`attach-file-${exp.id}`}
-                    onChange={(e) =>
+                  <R2PresignedUploader
+                    domain="expenses"
+                    entityId={exp.id}
+                    label="Upload Verified Receipt (Private R2)"
+                    disabled={isSubmitting}
+                    testId={`attach-file-${exp.id}`}
+                    fetchFn={fetchFn}
+                    onUploadComplete={(result) => {
                       setAttachFilesByExpenseId((prev) => ({
                         ...prev,
-                        [exp.id]: e.target.files?.[0] ?? null,
-                      }))
-                    }
-                    style={TOUCH_INPUT_STYLE}
+                        [exp.id]: null,
+                      }));
+                      setAttachStorageKeysByExpenseId((prev) => ({
+                        ...prev,
+                        [exp.id]: result.storageKey,
+                      }));
+                      setActionError(null);
+                    }}
+                    onUploadError={(msg) => setActionError(msg)}
                   />
                   <input
                     type="text"

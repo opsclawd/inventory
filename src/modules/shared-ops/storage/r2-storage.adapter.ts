@@ -28,13 +28,19 @@ export interface R2StorageConfig {
 }
 
 export interface R2S3ClientTransport {
-  send(command: PutObjectCommand | HeadObjectCommand): Promise<unknown>;
+  send(
+    command: PutObjectCommand | HeadObjectCommand | GetObjectCommand,
+  ): Promise<unknown>;
 }
 
 export type R2Presigner = (
   client: S3Client,
-  command: GetObjectCommand,
-  options: { readonly expiresIn: number; readonly signingDate: Date },
+  command: GetObjectCommand | PutObjectCommand,
+  options: {
+    readonly expiresIn: number;
+    readonly signingDate: Date;
+    readonly signableHeaders?: Set<string>;
+  },
 ) => Promise<string>;
 
 export interface R2StorageAdapterOptions {
@@ -161,6 +167,58 @@ function isS3NotFoundError(error: unknown): boolean {
 }
 
 /**
+ * Creates an AWS SDK v3 `S3Client` configured for Cloudflare R2 presigned PUT/GET
+ * compatibility (`region: 'auto'`, `requestChecksumCalculation: 'WHEN_REQUIRED'`,
+ * `responseChecksumValidation: 'WHEN_REQUIRED'`).
+ */
+export function createR2S3Client(config: R2StorageConfig): S3Client {
+  const validatedConfig = validateR2StorageConfig(config);
+  return new S3Client({
+    region: 'auto',
+    endpoint: `https://${validatedConfig.accountId}.r2.cloudflarestorage.com`,
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    credentials: {
+      accessKeyId: validatedConfig.accessKeyId,
+      secretAccessKey: validatedConfig.secretAccessKey,
+    },
+  });
+}
+
+async function readS3BodyBytes(body: unknown): Promise<Uint8Array | null> {
+  if (!body) {
+    return null;
+  }
+  if (body instanceof Uint8Array) {
+    return body;
+  }
+  if (
+    typeof body === 'object' &&
+    'transformToByteArray' in body &&
+    typeof (body as { transformToByteArray?: unknown }).transformToByteArray ===
+      'function'
+  ) {
+    return (
+      body as { transformToByteArray(): Promise<Uint8Array> }
+    ).transformToByteArray();
+  }
+  if (
+    typeof body === 'object' &&
+    Symbol.asyncIterator in body &&
+    typeof (body as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function'
+  ) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of body as AsyncIterable<Uint8Array | string>) {
+      chunks.push(
+        typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk),
+      );
+    }
+    return new Uint8Array(Buffer.concat(chunks));
+  }
+  return null;
+}
+
+/**
  * Production S3-compatible Cloudflare R2 `IStoragePort` adapter binding physically
  * segregated `R2_PUBLIC_MEDIA_BUCKET` and `R2_PRIVATE_EVIDENCE_BUCKET`.
  *
@@ -174,16 +232,7 @@ export class R2StorageAdapter extends StorageService {
       ? validateR2StorageConfig(options.config)
       : loadR2StorageConfigFromEnv(options.env);
 
-    const client =
-      options.s3Client ??
-      new S3Client({
-        region: 'auto',
-        endpoint: `https://${validatedConfig.accountId}.r2.cloudflarestorage.com`,
-        credentials: {
-          accessKeyId: validatedConfig.accessKeyId,
-          secretAccessKey: validatedConfig.secretAccessKey,
-        },
-      });
+    const client = options.s3Client ?? createR2S3Client(validatedConfig);
 
     const transport: R2S3ClientTransport = options.transport ?? client;
     const presigner: R2Presigner =
@@ -273,6 +322,111 @@ export class R2StorageAdapter extends StorageService {
           throw new StorageError(
             'STORAGE_PROVIDER_ERROR',
             'Failed to generate private evidence presigned URL.',
+          );
+        }
+      },
+
+      async createPresignedPutUrl(params): Promise<string> {
+        const targetBucket =
+          params.bucketClassification === 'PUBLIC_MEDIA'
+            ? validatedConfig.publicMediaBucket
+            : validatedConfig.privateEvidenceBucket;
+        try {
+          return await presigner(
+            client,
+            new PutObjectCommand({
+              Bucket: targetBucket,
+              Key: params.key,
+              ContentType: params.contentType,
+              ContentLength: params.contentLength,
+            }),
+            {
+              expiresIn: params.ttlSeconds,
+              signingDate: params.issuedAt,
+              signableHeaders: new Set(['content-type', 'content-length']),
+            },
+          );
+        } catch {
+          throw new StorageError(
+            'STORAGE_PROVIDER_ERROR',
+            'Failed to generate presigned upload URL.',
+          );
+        }
+      },
+
+      async headObjectMetadata(params) {
+        const targetBucket =
+          params.bucketClassification === 'PUBLIC_MEDIA'
+            ? validatedConfig.publicMediaBucket
+            : validatedConfig.privateEvidenceBucket;
+        try {
+          const response = (await transport.send(
+            new HeadObjectCommand({
+              Bucket: targetBucket,
+              Key: params.key,
+            }),
+          )) as {
+            readonly ContentLength?: unknown;
+            readonly ContentType?: unknown;
+          };
+          const contentLength =
+            typeof response?.ContentLength === 'number' &&
+            Number.isSafeInteger(response.ContentLength)
+              ? response.ContentLength
+              : 0;
+          const contentType =
+            typeof response?.ContentType === 'string' &&
+            response.ContentType.trim().length > 0
+              ? response.ContentType.trim()
+              : null;
+          return { contentLength, contentType };
+        } catch (error) {
+          if (isS3NotFoundError(error)) {
+            return null;
+          }
+          throw new StorageError(
+            'STORAGE_PROVIDER_ERROR',
+            'Failed to inspect uploaded object metadata in R2.',
+          );
+        }
+      },
+
+      async getPrivateEvidenceBytes(key: string): Promise<Uint8Array | null> {
+        try {
+          const response = (await transport.send(
+            new GetObjectCommand({
+              Bucket: validatedConfig.privateEvidenceBucket,
+              Key: key,
+            }),
+          )) as { readonly Body?: unknown };
+          return await readS3BodyBytes(response?.Body);
+        } catch (error) {
+          if (isS3NotFoundError(error)) {
+            return null;
+          }
+          throw new StorageError(
+            'STORAGE_PROVIDER_ERROR',
+            'Failed to read private evidence bytes from R2.',
+          );
+        }
+      },
+
+      async getPublicMediaBytes(key: string): Promise<Uint8Array | null> {
+        try {
+          const response = (await transport.send(
+            new GetObjectCommand({
+              Bucket: validatedConfig.publicMediaBucket,
+              Key: key,
+            }),
+          )) as { readonly Body?: unknown };
+          return await readS3BodyBytes(response?.Body);
+        } catch (error) {
+          if (isS3NotFoundError(error)) {
+            return null;
+          }
+          throw new StorageError(
+            'STORAGE_PROVIDER_ERROR',
+            'Failed to read public media bytes from R2.',
           );
         }
       },
