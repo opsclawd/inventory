@@ -450,7 +450,10 @@ describe('Issue #25 (FR-CAN-04) — Gloved-Friendly /cannabis/compliance UI', ()
           { status: 422, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('view=presign')) {
+      if (
+        url.includes('view=presign') ||
+        url.startsWith('/api/storage/presign-download')
+      ) {
         return new Response(
           JSON.stringify({
             lotId: overview.lots[2]!.id,

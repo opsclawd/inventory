@@ -154,6 +154,41 @@ describe('Issue 09: Mobile Gloved-Friendly Expense & Float Subledger UI', () => 
       const headers = new Headers(init?.headers);
       const idempotencyKey = headers.get('Idempotency-Key');
 
+      if (url === '/api/storage/presign-upload' && method === 'POST') {
+        const reqBody = JSON.parse(String(init?.body ?? '{}')) as {
+          action: string;
+          entityId: string;
+          storageKey?: string;
+        };
+        if (reqBody.action === 'presign') {
+          return new Response(
+            JSON.stringify({
+              uploadUrl: 'https://r2.storage.invalid/presigned-put',
+              storageKey: `${ORG_SALVAGE}/expenses/${reqBody.entityId}/77777777-7777-4777-8777-777777777777`,
+              bucketClassification: 'PRIVATE_EVIDENCE',
+              expiresInSeconds: 300,
+              requiredHeaders: { 'Content-Type': 'image/jpeg' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            storageKey: reqBody.storageKey,
+            bucketClassification: 'PRIVATE_EVIDENCE',
+            sha256Hash: 'a'.repeat(64),
+            byteLength: 3,
+            contentType: 'image/jpeg',
+            confirmedAt: '2026-11-16T12:00:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'PUT' && url.startsWith('https://r2.storage.invalid/')) {
+        return new Response(null, { status: 200 });
+      }
+
       if (method === 'GET' && url.includes('view=subledger')) {
         return new Response(JSON.stringify(currentSubledger), {
           status: 200,
@@ -249,7 +284,11 @@ describe('Issue 09: Mobile Gloved-Friendly Expense & Float Subledger UI', () => 
       }
 
       if (method === 'PATCH') {
-        if (init?.body instanceof FormData) {
+        const isAttachReceipt =
+          init?.body instanceof FormData ||
+          (typeof init?.body === 'string' &&
+            init.body.includes('"attach-receipt"'));
+        if (isAttachReceipt) {
           currentSubledger = makeCfoSubledger({
             pendingReceiptExpenses: [],
             verifiedItcReceivableCadMinor: 1_300,
@@ -392,8 +431,14 @@ describe('Issue 09: Mobile Gloved-Friendly Expense & Float Subledger UI', () => 
     const receiptFile = new File([Uint8Array.from([1, 2, 3])], 'receipt.jpg', {
       type: 'image/jpeg',
     });
-    fireEvent.change(screen.getByTestId(`attach-file-${expId}`), {
+    const attachInput = screen
+      .getByTestId(`attach-file-${expId}`)
+      .querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(attachInput, {
       target: { files: [receiptFile] },
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/Uploaded receipt\.jpg/i)).toBeTruthy();
     });
     await user.type(screen.getByTestId(`attach-itc-${expId}`), '13.00');
     await user.click(screen.getByTestId(`btn-attach-receipt-${expId}`));
@@ -518,5 +563,165 @@ describe('Issue 09: Mobile Gloved-Friendly Expense & Float Subledger UI', () => 
     expect(screen.queryByTestId('tab-sweeps')).toBeNull();
     void createAuthSessionContext;
     void AuthError;
+  });
+
+  it('uploads a receipt via R2PresignedUploader and submits a new VERIFIED_RECEIPT expense with receiptStorageKey', async () => {
+    const user = userEvent.setup();
+    const postedBodies: Array<Record<string, unknown>> = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url === '/api/storage/presign-upload' && method === 'POST') {
+        const reqBody = JSON.parse(String(init?.body ?? '{}')) as {
+          action: string;
+          entityId: string;
+          storageKey?: string;
+        };
+        if (reqBody.action === 'presign') {
+          return new Response(
+            JSON.stringify({
+              uploadUrl: 'https://r2.storage.invalid/presigned-put',
+              storageKey: `${ORG_SALVAGE}/expenses/${reqBody.entityId}/77777777-7777-4777-8777-777777777777`,
+              bucketClassification: 'PRIVATE_EVIDENCE',
+              expiresInSeconds: 300,
+              requiredHeaders: { 'Content-Type': 'image/jpeg' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            storageKey: reqBody.storageKey,
+            bucketClassification: 'PRIVATE_EVIDENCE',
+            sha256Hash: 'a'.repeat(64),
+            byteLength: 3,
+            contentType: 'image/jpeg',
+            confirmedAt: '2026-11-16T12:00:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'PUT' && url.startsWith('https://r2.storage.invalid/')) {
+        return new Response(null, { status: 200 });
+      }
+
+      if (method === 'GET' && url.includes('view=subledger')) {
+        return new Response(JSON.stringify(makeCfoSubledger()), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST') {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        postedBodies.push(parsed);
+        const savedExpense: SafeExpenseRow = {
+          id: '66666666-6666-4666-8666-666666666666',
+          organizationId: ORG_SALVAGE,
+          loggedByUserId: CFO_USER,
+          recipientUserId: null,
+          custodyHolderUserId: CFO_USER,
+          vehicleId: null,
+          shipmentId: null,
+          category: ExpenseCategory.AFTERMARKET_REPAIR_PARTS,
+          vendorName: 'Princess Auto',
+          description: 'Impact wrench',
+          amountOriginalMinor: 11_300,
+          currencyOriginal: CurrencyCode.CAD,
+          amountCadMinor: 11_300,
+          floatOffsetAppliedCadMinor: 0,
+          itcReceivableCadMinor: 1_300,
+          paidFromCashCustody: CashCustodyState.HELD_IN_OPERATOR_FLOAT,
+          isDeferredIntercompanyAccrual: false,
+          accrualSettledAt: null,
+          receiptVerificationState: ReceiptVerificationState.VERIFIED_RECEIPT,
+          hasReceiptEvidence: true,
+          receiptSha256Hash: 'a'.repeat(64),
+          voucherReason: null,
+          isMemoOnly: false,
+          isReversalEntry: false,
+          reversesExpenseId: null,
+          incurredAt: '2026-11-16T12:00:00.000Z',
+          createdAt: '2026-11-16T12:00:00.000Z',
+        };
+        return new Response(
+          JSON.stringify({
+            replayed: false,
+            expense: savedExpense,
+            rolling30DayVoucherUsedCadMinor: 0,
+            monthlyVoucherCapCadMinor: 25_000,
+            cfoOverrideApplied: false,
+            auditLogId: '77777777-7777-4777-8777-777777777777',
+            outboxEventId: '88888888-8888-4888-8888-888888888888',
+            warnings: [],
+          }),
+          { status: 201 },
+        );
+      }
+
+      return new Response('{}', { status: 404 });
+    };
+
+    render(
+      <ExpenseWorkspaceForm
+        organizationId={ORG_SALVAGE}
+        organizationName="Ontario Salvage OpCo"
+        organizationType={OrganizationType.SALVAGE_AND_EXPORT}
+        actorUserId={CFO_USER}
+        actorRole={UserRole.ARCHITECT_CFO}
+        fetchFn={mockFetch}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cfo-7-metric-dashboard')).toBeTruthy();
+    });
+
+    await user.type(screen.getByTestId('input-vendor-name'), 'Princess Auto');
+    await user.type(screen.getByTestId('input-description'), 'Impact wrench');
+    await user.type(screen.getByTestId('input-amount-original'), '113.00');
+
+    // Submitting VERIFIED_RECEIPT without uploading a receipt shows validation error
+    await user.click(screen.getByTestId('submit-log-expense'));
+    await waitFor(() => {
+      expect(screen.getByTestId('action-error').textContent).toContain(
+        'VERIFIED_RECEIPT requires uploading a receipt photo or PDF file.',
+      );
+    });
+    expect(postedBodies).toHaveLength(0);
+
+    // Upload receipt via R2PresignedUploader
+    const receiptFile = new File([Uint8Array.from([1, 2, 3])], 'receipt.jpg', {
+      type: 'image/jpeg',
+    });
+    const receiptInput = screen
+      .getByTestId('input-receipt-file')
+      .querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(receiptInput, { target: { files: [receiptFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Uploaded receipt\.jpg/i)).toBeTruthy();
+    });
+
+    await user.click(screen.getByTestId('submit-log-expense'));
+    await waitFor(() => {
+      expect(screen.getByTestId('action-success').textContent).toContain(
+        '$113.00 CAD',
+      );
+    });
+
+    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies[0]?.receiptVerificationState).toBe('VERIFIED_RECEIPT');
+    expect(postedBodies[0]?.receiptStorageKey).toMatch(
+      new RegExp(
+        `^${ORG_SALVAGE}/expenses/[0-9a-f-]+/77777777-7777-4777-8777-777777777777$`,
+      ),
+    );
   });
 });

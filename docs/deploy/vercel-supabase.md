@@ -99,3 +99,21 @@ Expected:
    - Confirm the browser prompts for camera permission (allowed by `Permissions-Policy: camera=(self)` and HTTPS secure context).
    - Scan a physical QR tag and verify the barcode payload populates and submits cleanly.
 4. **Fallback check**: Deny camera permission (or test on plain HTTP in local dev) and confirm `QrScannerInput` displays the clear HTTPS/permission operator guidance while the **Manual / Simulated Barcode** field (`simulated-barcode-input`) and **Submit Scan** (`simulated-barcode-submit`) remain 100% functional.
+
+---
+
+## 7. Cloudflare R2 Buckets & CORS Setup
+
+Direct-to-R2 browser uploads (`POST /api/storage/presign-upload` -> `PUT` -> `confirm`) and short-lived private downloads (`GET /api/storage/presign-download`) require two physically segregated Cloudflare R2 buckets:
+
+1. **Bucket Segregation**:
+   - `R2_PUBLIC_MEDIA_BUCKET` (`erp-public-media`): Public-read bucket attached to `R2_PUBLIC_MEDIA_BASE_URL` (`https://media.example.com`) for wholesale lot macro photos (`{organizationId}/lot-photos/{lotId}/{uuid}`) and salvage part media (`{organizationId}/media/{uuid}.webp`).
+   - `R2_PRIVATE_EVIDENCE_BUCKET` (`erp-private-evidence`): Strictly private bucket with **public access disabled** and **no custom domain** attached, storing Lab CoAs (`coa`), PCP documents (`pcp`), destruction witness photos (`destruction`), and expense receipts (`expenses`). Configure R2 object lifecycle/retention rules to preserve 7-year CRA / 25-year Health Canada retention.
+
+2. **CORS Policy (`docs/deploy/cloudflare-r2-cors.json`)**:
+   - Apply `docs/deploy/cloudflare-r2-cors.json` to **both** `R2_PUBLIC_MEDIA_BUCKET` and `R2_PRIVATE_EVIDENCE_BUCKET` in **Cloudflare Dashboard -> R2 -> Bucket -> Settings -> CORS Policy** (or via `wrangler r2 bucket cors set <bucket> --file docs/deploy/cloudflare-r2-cors.json`).
+   - Replace `https://<your-production-domain>` and `https://<your-staging-domain>` with your exact Vercel domains.
+   - **Security Rule**: Keep production and staging on separate R2 buckets, and **never** include `http://localhost:3000` or wildcard preview origins in the **Production** R2 bucket CORS policy.
+
+3. **AWS SDK v3 Checksum Compatibility**:
+   - `createR2S3Client()` in `src/modules/shared-ops/storage/r2-storage.adapter.ts` explicitly sets `region: 'auto'`, `requestChecksumCalculation: 'WHEN_REQUIRED'`, and `responseChecksumValidation: 'WHEN_REQUIRED'`. This prevents `@aws-sdk/s3-request-presigner` from injecting `x-amz-checksum-crc32` query parameters into browser presigned `PUT` URLs, while still locking `Content-Type` and `Content-Length` in the SigV4 signature.

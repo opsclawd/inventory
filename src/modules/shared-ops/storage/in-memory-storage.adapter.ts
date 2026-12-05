@@ -1,3 +1,4 @@
+import type { StorageBucketClassification } from '@/core/ports/storage.port';
 import { copyBytes } from './exif-sanitizer';
 import {
   formatValidatedPublicMediaUrl,
@@ -98,6 +99,50 @@ export class InMemoryStorageAdapter extends StorageService {
         });
         return `${DEFAULT_IN_MEMORY_PRIVATE_BASE_URL}/${encodedKey}?${searchParams.toString()}`;
       },
+
+      async createPresignedPutUrl(params): Promise<string> {
+        const baseUrl =
+          params.bucketClassification === 'PUBLIC_MEDIA'
+            ? publicMediaOrigin
+            : DEFAULT_IN_MEMORY_PRIVATE_BASE_URL;
+        const encodedKey = params.key
+          .split('/')
+          .map((segment) => encodeURIComponent(segment))
+          .join('/');
+        const searchParams = new URLSearchParams({
+          'X-InMemory-Put-Signature': '1',
+          'X-Content-Type': params.contentType,
+          'X-Content-Length': String(params.contentLength),
+          'X-Issued-At': params.issuedAt.toISOString(),
+          'X-TTL-Seconds': String(params.ttlSeconds),
+        });
+        return `${baseUrl}/${encodedKey}?${searchParams.toString()}`;
+      },
+
+      async headObjectMetadata(params) {
+        const targetMap =
+          params.bucketClassification === 'PUBLIC_MEDIA'
+            ? publicBucket
+            : privateBucket;
+        const entry = targetMap.get(params.key);
+        if (!entry) {
+          return null;
+        }
+        return {
+          contentLength: entry.body.byteLength,
+          contentType: entry.contentType,
+        };
+      },
+
+      async getPrivateEvidenceBytes(key: string): Promise<Uint8Array | null> {
+        const entry = privateBucket.get(key);
+        return entry ? copyBytes(entry.body) : null;
+      },
+
+      async getPublicMediaBytes(key: string): Promise<Uint8Array | null> {
+        const entry = publicBucket.get(key);
+        return entry ? copyBytes(entry.body) : null;
+      },
     };
 
     super({
@@ -142,5 +187,24 @@ export class InMemoryStorageAdapter extends StorageService {
 
   public getPublicMediaOrigin(): string {
     return this.publicMediaOrigin;
+  }
+
+  /**
+   * Test helper simulating a browser's direct `PUT` to a presigned URL before calling
+   * `confirmPresignedUpload`.
+   */
+  public simulatePresignedPut(
+    key: string,
+    body: Uint8Array,
+    contentType: string,
+    bucket: StorageBucketClassification = 'PRIVATE_EVIDENCE',
+  ): void {
+    const target =
+      bucket === 'PUBLIC_MEDIA' ? this._publicBucket : this._privateBucket;
+    target.set(key, {
+      key,
+      body: copyBytes(body),
+      contentType,
+    });
   }
 }
