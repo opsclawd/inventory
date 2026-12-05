@@ -2,6 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UserRole } from '@prisma/client';
+import {
+  MfaStepUpModal,
+  type SupabaseBrowserClientFactory,
+  useAal2StepUp,
+} from '@/app/components/MfaStepUpModal';
 import { QrScannerInput } from '@/app/components/QrScannerInput';
 import { R2PresignedUploader } from '@/app/components/R2PresignedUploader';
 import {
@@ -34,6 +39,9 @@ export interface ComplianceClientProps {
   readonly canSignOff: boolean;
   readonly initialPreview?: MonthlyCompliancePreviewResult;
   readonly initialLotsOverview?: ComplianceLotsOverviewResult;
+  readonly supabaseUrl?: string | null;
+  readonly supabaseAnonKey?: string | null;
+  readonly createSupabaseClient?: SupabaseBrowserClientFactory;
 }
 
 const TOUCH_INPUT_STYLE: React.CSSProperties = {
@@ -242,7 +250,16 @@ export function ComplianceClient({
   canSignOff,
   initialPreview,
   initialLotsOverview,
+  supabaseUrl = null,
+  supabaseAnonKey = null,
+  createSupabaseClient,
 }: ComplianceClientProps): React.ReactElement {
+  const { effectiveAal, runWithAal2, modalProps } = useAal2StepUp({
+    initialAal: aal,
+    supabaseUrl,
+    supabaseAnonKey,
+    createClient: createSupabaseClient,
+  });
   const [reportingPeriod, setReportingPeriod] = useState<string>(
     initialPreview?.reportingPeriod ?? getCurrentUtcReportingPeriod(),
   );
@@ -1042,7 +1059,8 @@ export function ComplianceClient({
               QAP Release
             </h1>
             <p style={{ margin: '4px 0 0', fontWeight: 600, color: '#334155' }}>
-              {organizationName} · Role: {actorRole} · MFA: {aal.toUpperCase()}
+              {organizationName} · Role: {actorRole} · MFA:{' '}
+              {effectiveAal.toUpperCase()}
               {isSummaryOnly ? ' · SUMMARY ONLY' : ''}
             </p>
           </div>
@@ -1566,8 +1584,10 @@ export function ComplianceClient({
             <button
               type="button"
               data-testid="export-ctls-csv-btn"
-              onClick={() => void handleExportCtls()}
-              disabled={busy || !canExport || aal !== 'aal2'}
+              onClick={() =>
+                void runWithAal2('Export Health Canada CTLS CSV', handleExportCtls)
+              }
+              disabled={busy || !canExport}
               style={TOUCH_BUTTON_PRIMARY}
             >
               Export CTLS CSV
@@ -1575,8 +1595,10 @@ export function ComplianceClient({
             <button
               type="button"
               data-testid="export-b300-csv-btn"
-              onClick={() => void handleExportB300()}
-              disabled={busy || !canExport || aal !== 'aal2'}
+              onClick={() =>
+                void runWithAal2('Export CRA Form B300 CSV', handleExportB300)
+              }
+              disabled={busy || !canExport}
               style={TOUCH_BUTTON_PRIMARY}
             >
               Export B300 CSV
@@ -2187,8 +2209,12 @@ export function ComplianceClient({
                   <button
                     type="button"
                     data-testid="qap-place-hold-btn"
-                    onClick={() => void handleSetComplianceHold(true)}
-                    disabled={busy || !canSignOff || aal !== 'aal2'}
+                    onClick={() =>
+                      void runWithAal2('Place QAP Compliance Hold', () =>
+                        handleSetComplianceHold(true),
+                      )
+                    }
+                    disabled={busy || !canSignOff}
                     style={TOUCH_BUTTON_DANGER}
                   >
                     {selectedLot.qapReleasedAt
@@ -2199,8 +2225,12 @@ export function ComplianceClient({
                     <button
                       type="button"
                       data-testid="qap-clear-hold-btn"
-                      onClick={() => void handleSetComplianceHold(false)}
-                      disabled={busy || !canSignOff || aal !== 'aal2'}
+                      onClick={() =>
+                        void runWithAal2('Clear QAP Compliance Hold', () =>
+                          handleSetComplianceHold(false),
+                        )
+                      }
+                      disabled={busy || !canSignOff}
                       style={TOUCH_BUTTON_SECONDARY}
                     >
                       Clear Compliance Hold
@@ -2209,11 +2239,12 @@ export function ComplianceClient({
                   <button
                     type="button"
                     data-testid="qap-release-lot-btn"
-                    onClick={() => void handleReleaseLot()}
+                    onClick={() =>
+                      void runWithAal2('Sign Off & Release Lot', handleReleaseLot)
+                    }
                     disabled={
                       busy ||
                       !canSignOff ||
-                      aal !== 'aal2' ||
                       selectedLot.qapReleasedAt !== null
                     }
                     style={TOUCH_BUTTON_PRIMARY}
@@ -2226,6 +2257,7 @@ export function ComplianceClient({
           )}
         </section>
       )}
+      <MfaStepUpModal {...modalProps} />
     </main>
   );
 }

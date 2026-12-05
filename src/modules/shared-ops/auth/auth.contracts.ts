@@ -16,10 +16,12 @@ export type AuthErrorCode =
   | 'MFA_ENROLLMENT_REQUIRED'
   | 'MFA_AAL2_REQUIRED'
   | 'LAST_ACTIVE_CFO_PROTECTED'
+  | 'MEMBERSHIP_ALREADY_EXISTS'
+  | 'USER_PROVISIONING_CONFLICT'
   | 'EDGE_GATEWAY_ROUTE_FORBIDDEN'
   | 'AUTH_CONFIGURATION_ERROR';
 
-export type AuthErrorStatus = 400 | 401 | 403 | 422 | 500;
+export type AuthErrorStatus = 400 | 401 | 403 | 409 | 422 | 500;
 
 const AUTH_ERROR_STATUS_BY_CODE: Readonly<Record<AuthErrorCode, AuthErrorStatus>> =
   {
@@ -31,6 +33,8 @@ const AUTH_ERROR_STATUS_BY_CODE: Readonly<Record<AuthErrorCode, AuthErrorStatus>
     MFA_ENROLLMENT_REQUIRED: 403,
     MFA_AAL2_REQUIRED: 403,
     LAST_ACTIVE_CFO_PROTECTED: 422,
+    MEMBERSHIP_ALREADY_EXISTS: 409,
+    USER_PROVISIONING_CONFLICT: 409,
     EDGE_GATEWAY_ROUTE_FORBIDDEN: 403,
     AUTH_CONFIGURATION_ERROR: 500,
   };
@@ -203,6 +207,71 @@ export interface MembershipTransitionResult {
   readonly membership: MembershipTransitionSnapshot;
 }
 
+export interface OrganizationMemberSummary {
+  readonly membershipId: string;
+  readonly organizationId: string;
+  readonly userId: string;
+  readonly email: string;
+  readonly fullName: string;
+  readonly role: UserRole;
+  readonly isDefaultWorkspace: boolean;
+  readonly isActive: boolean;
+  readonly mfaEnrolled: boolean;
+  readonly deactivatedAt: Date | null;
+  readonly deactivatedById: string | null;
+  readonly revocationReason: string | null;
+}
+
+export interface UpdateMembershipRoleRepoInput {
+  readonly actorContext: TenantExecutionContext;
+  readonly membershipId: string;
+  readonly nextRole: UserRole;
+  readonly occurredAt: Date;
+  readonly auditId: string;
+}
+
+export interface MembershipRoleUpdateResult {
+  readonly changed: boolean;
+  readonly auditId: string | null;
+  readonly previousRole: UserRole;
+  readonly membership: MembershipTransitionSnapshot;
+}
+
+export interface OnboardUserRepoInput {
+  readonly actorContext: TenantExecutionContext;
+  readonly provisionedUserId: string | null;
+  readonly email: string;
+  readonly fullName: string;
+  readonly role: UserRole;
+  readonly occurredAt: Date;
+  readonly auditId: string;
+}
+
+export interface OnboardUserResult {
+  readonly membershipId: string;
+  readonly organizationId: string;
+  readonly userId: string;
+  readonly email: string;
+  readonly fullName: string;
+  readonly role: UserRole;
+  readonly isActive: boolean;
+  readonly mfaEnrolled: boolean;
+  readonly createdUser: boolean;
+}
+
+export interface SupabaseAdminProvisionResult {
+  readonly kind: 'created' | 'already_exists';
+  readonly userId: string | null;
+}
+
+export interface SupabaseAdminAuthPort {
+  provisionOrInviteUserByEmail(params: {
+    email: string;
+    fullName: string;
+  }): Promise<SupabaseAdminProvisionResult>;
+  deleteProvisionedUser(userId: string): Promise<void>;
+}
+
 export interface AuthRepository {
   findActiveUserBootstrap(userId: string): Promise<BootstrapUserRecord | null>;
   hasEdgeTokenHash?(tokenHash: string): Promise<boolean>;
@@ -213,6 +282,16 @@ export interface AuthRepository {
   reactivateOrganizationMembership(
     input: ReactivateMembershipRepoInput,
   ): Promise<MembershipTransitionResult>;
+  syncUserMfaEnrolled?(userId: string, mfaEnrolled: boolean): Promise<boolean>;
+  listOrganizationMembers?(
+    actorContext: TenantExecutionContext,
+  ): Promise<readonly OrganizationMemberSummary[]>;
+  updateOrganizationMembershipRole?(
+    input: UpdateMembershipRoleRepoInput,
+  ): Promise<MembershipRoleUpdateResult>;
+  onboardOrganizationMember?(
+    input: OnboardUserRepoInput,
+  ): Promise<OnboardUserResult>;
 }
 
 export interface AuthCookieWriter {

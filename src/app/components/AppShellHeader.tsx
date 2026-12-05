@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { UserRole } from '@prisma/client';
 import type { AuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
 import { OrganizationWorkspaceSwitcher } from './OrganizationWorkspaceSwitcher';
 
@@ -70,6 +71,56 @@ export function AppShellHeader({
 
         {session && session.activeMemberships.length > 1 ? (
           <OrganizationWorkspaceSwitcher session={session} />
+        ) : null}
+
+        {session ? (
+          <Link
+            href="/settings/security"
+            data-testid="app-shell-security-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '56px',
+              minWidth: '56px',
+              padding: '0 16px',
+              backgroundColor: '#1E293B',
+              color: '#FFFFFF',
+              border: '2px solid #64748B',
+              borderRadius: '8px',
+              fontSize: '15px',
+              fontWeight: 800,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Security &amp; MFA
+          </Link>
+        ) : null}
+
+        {session && session.role === UserRole.ARCHITECT_CFO ? (
+          <Link
+            href="/admin/users"
+            data-testid="app-shell-admin-users-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '56px',
+              minWidth: '56px',
+              padding: '0 16px',
+              backgroundColor: '#1E293B',
+              color: '#FFFFFF',
+              border: '2px solid #64748B',
+              borderRadius: '8px',
+              fontSize: '15px',
+              fontWeight: 800,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            User &amp; Role Admin
+          </Link>
         ) : null}
       </div>
 

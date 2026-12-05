@@ -305,7 +305,9 @@ describe('Issue #21 (Issue 11): App Shell, Workspace Hub & Supabase SSR Auth Rou
         '/intake/part',
         '/checkout',
         '/expenses',
+        '/settings/security',
       ]);
+      expect(hrefs).not.toContain('/admin/users');
 
       for (const link of links) {
         expect(link.style.minHeight).toBe('56px');
