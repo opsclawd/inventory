@@ -235,8 +235,9 @@ model OrganizationMembership {
   recipientExpenses                  Expense[]               @relation("ExpenseRecipientMembership")
   custodyHeldExpenses                Expense[]               @relation("ExpenseCustodyHolderMembership")
   custodyHeldTransfers               CashCustodyTransfer[]   @relation("TransferCustodyHolderMembership")
-  acknowledgedFacilityAlertIncidents FacilityAlertIncident[] @relation("IncidentAcknowledgedByMembership")
-  facilityEdgeTokens                 FacilityEdgeToken[]     @relation("EdgeTokenServiceMembership")
+  acknowledgedFacilityAlertIncidents           FacilityAlertIncident[] @relation("IncidentAcknowledgedByMembership")
+  acknowledgedByRecordFacilityAlertIncidents   FacilityAlertIncident[] @relation("IncidentAcknowledgedByMembershipId")
+  facilityEdgeTokens                           FacilityEdgeToken[]     @relation("EdgeTokenServiceMembership")
 
   @@unique([organizationId, id])
   @@unique([organizationId, userId])
@@ -1604,17 +1605,21 @@ model FacilityAlertIncident {
   idempotencyKey             String
   triggeredAt                DateTime
   peakValueMilli             Int
-  acknowledgedByUserId       String?                 @db.Uuid
-  acknowledgedByMembership   OrganizationMembership? @relation("IncidentAcknowledgedByMembership", fields: [organizationId, acknowledgedByUserId], references: [organizationId, userId], onDelete: Restrict, onUpdate: Cascade)
-  resolvedAt                 DateTime?
-  notes                      String?
-  createdAt                  DateTime                @default(now())
+  acknowledgedByUserId           String?                 @db.Uuid
+  acknowledgedByMembership       OrganizationMembership? @relation("IncidentAcknowledgedByMembership", fields: [organizationId, acknowledgedByUserId], references: [organizationId, userId], onDelete: Restrict, onUpdate: Cascade)
+  acknowledgedAt                 DateTime?
+  acknowledgedByMembershipId     String?                 @db.Uuid
+  acknowledgedByMembershipRecord OrganizationMembership? @relation("IncidentAcknowledgedByMembershipId", fields: [organizationId, acknowledgedByMembershipId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  resolvedAt                     DateTime?
+  notes                          String?
+  createdAt                      DateTime                @default(now())
 
   @@unique([organizationId, id])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, storageLocationId, triggeredAt])
   @@index([organizationId, resolvedAt])
   @@index([organizationId, acknowledgedByUserId])
+  @@index([organizationId, acknowledgedByMembershipId])
   @@schema("facility")
 }
 

@@ -1730,7 +1730,18 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       )
     `;
 
-    // b. FacilityEdgeToken SELECT scoping: QAP/Tech see 0 rows; peer EDGE_GATEWAY sees only its own token; CFO sees org-only
+    // b. FacilityEdgeToken SELECT scoping: NURSERY_CULTIVATION_TECH sees 0 rows; peer EDGE_GATEWAY sees only its own token; QAP & CFO see org-only
+    const techTokens = await withTenantTransaction(
+      runtimePrisma,
+      {
+        organizationId: CANNABIS_ORG,
+        userId: NURSERY_TECH,
+        role: UserRole.NURSERY_CULTIVATION_TECH,
+      },
+      async (tx) => tx.facilityEdgeToken.findMany(),
+    );
+    expect(techTokens).toHaveLength(0);
+
     const qapTokens = await withTenantTransaction(
       runtimePrisma,
       {
@@ -1740,7 +1751,8 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       },
       async (tx) => tx.facilityEdgeToken.findMany(),
     );
-    expect(qapTokens).toHaveLength(0);
+    expect(qapTokens.some((t) => t.id === tokenA.tokenId)).toBe(true);
+    expect(qapTokens.some((t) => t.id === tokenSalvage.tokenId)).toBe(false);
 
     const edgeBTokens = await withTenantTransaction(
       runtimePrisma,
@@ -2122,7 +2134,7 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       }),
       { authDeps, useCase },
     );
-    expect(revokedRes.status).toBe(403);
+    expect(revokedRes.status).toBe(401);
 
     const expiredRes = await handleEdgeRollupsPost(
       new Request('https://erp.local/api/edge/rollups', {
@@ -2678,5 +2690,284 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
     await ownerPrisma.organizationMembership.delete({
       where: { id: onboarded.membershipId },
     });
+  });
+
+  it('Issue #40: enforces cross-org FacilityEdgeToken & FacilityAlertIncident FORCE RLS isolation, 401 revoked token rejection on /api/edge/rollups and /api/edge/alerts, and incident acknowledgment integrity', async () => {
+    const {
+      createPrismaFacilityAdminRepository,
+      createPrismaEdgeTokenLookupRepository,
+      FacilityOsRepository,
+      OutboxAlertDispatchAdapter,
+      IngestEdgeWebhookUseCase,
+      handleEdgeAlertsPost,
+      handleEdgeRollupsPost,
+    } = await import('@/modules/facility-os');
+
+    const adminRepo = createPrismaFacilityAdminRepository({
+      prisma: runtimePrisma,
+    });
+    const tag = randomUUID().slice(0, 8);
+
+    // Ensure QAP and CFO have mfaEnrolled=true for ensure_org_edge_gateway_service_user
+    await ownerPrisma.user.updateMany({
+      where: { id: { in: [CANNABIS_QAP, CFO_USER] } },
+      data: { mfaEnrolled: true },
+    });
+
+    const qapCtx = {
+      organizationId: CANNABIS_ORG,
+      userId: CANNABIS_QAP,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+    };
+    const salvageCfoCtx = {
+      organizationId: SALVAGE_ORG,
+      userId: CFO_USER,
+      role: UserRole.ARCHITECT_CFO,
+    };
+
+    // 1. Mint token in CANNABIS_ORG via runtimePrisma (erp_app_user + SECURITY DEFINER service user provisioning)
+    const mintedCannabis = await adminRepo.mintEdgeToken(qapCtx, {
+      label: `Brockville Mini PC ${tag}`,
+      siteLocationId: PHASE1A_SEED_IDS.locations.BROCK_SITE_FACILITY,
+      expiresAt: null,
+    });
+    expect(mintedCannabis.rawToken).toMatch(/^fos_edge_[0-9a-f]{64}$/);
+    expect(mintedCannabis.token.status).toBe('ACTIVE');
+
+    // Mint token in SALVAGE_ORG
+    const mintedSalvage = await adminRepo.mintEdgeToken(salvageCfoCtx, {
+      label: `Kemptville Mini PC ${tag}`,
+      siteLocationId: PHASE1A_SEED_IDS.locations.KEMP_ZONE_CONTAINER_PAD,
+      expiresAt: null,
+    });
+
+    // Cross-org FORCE RLS isolation on FacilityEdgeToken
+    const cannabisList = await adminRepo.listEdgeTokensAndLocations(qapCtx);
+    expect(
+      cannabisList.tokens.some((t) => t.id === mintedCannabis.token.id),
+    ).toBe(true);
+    expect(
+      cannabisList.tokens.some((t) => t.id === mintedSalvage.token.id),
+    ).toBe(false);
+
+    // Seed FacilityDevice & FacilityAlertRule in CANNABIS_ORG for webhook ingestion
+    const deviceId = randomUUID();
+    const ruleId = randomUUID();
+    await withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+      await tx.facilityDevice.create({
+        data: {
+          id: deviceId,
+          organizationId: CANNABIS_ORG,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          deviceType: 'CLIMATE_SENSOR',
+          protocol: 'HTTP_REST',
+          externalDeviceId: `ha-sensor-${tag}`,
+          displayName: `Sensor ${tag}`,
+        },
+      });
+      await tx.facilityAlertRule.create({
+        data: {
+          id: ruleId,
+          organizationId: CANNABIS_ORG,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          name: `High Temp ${tag}`,
+          metric: 'TEMP_C',
+          severity: 'CRITICAL',
+          maxMilli: 28000,
+          isEnabled: true,
+        },
+      });
+    });
+
+    const authDeps = {
+      repository: createPrismaEdgeTokenLookupRepository({
+        prisma: runtimePrisma,
+      }),
+    };
+    const useCase = new IngestEdgeWebhookUseCase(
+      new FacilityOsRepository({
+        prisma: runtimePrisma,
+        alertDispatcher: new OutboxAlertDispatchAdapter(),
+      }),
+    );
+
+    // Active minted token succeeds on /api/edge/alerts (201)
+    const alertRes1 = await handleEdgeAlertsPost(
+      new Request('https://erp.local/api/edge/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mintedCannabis.rawToken}`,
+        },
+        body: JSON.stringify({
+          alertRuleId: ruleId,
+          deviceId,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-alert-1-${tag}`,
+          triggeredAt: '2026-12-06T12:00:00.000Z',
+          peakValueMilli: 30500,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(alertRes1.status).toBe(201);
+    const alertBody1 = await alertRes1.json();
+
+    // 2. Rotate token -> old token immediately rejected with 401 on /api/edge/rollups and /api/edge/alerts
+    const rotated = await adminRepo.rotateEdgeToken(qapCtx, {
+      tokenId: mintedCannabis.token.id,
+    });
+    expect(rotated.revokedToken.status).toBe('REVOKED');
+    expect(rotated.newToken.status).toBe('ACTIVE');
+
+    const oldRollupRes = await handleEdgeRollupsPost(
+      new Request('https://erp.local/api/edge/rollups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mintedCannabis.rawToken}`,
+        },
+        body: JSON.stringify({
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-rollup-old-${tag}`,
+          periodStart: '2026-12-06T10:00:00.000Z',
+          periodEnd: '2026-12-06T11:00:00.000Z',
+          avgTempMilliC: 24000,
+          avgLeafVpdMilliKpa: 950,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(oldRollupRes.status).toBe(401);
+
+    const oldAlertRes = await handleEdgeAlertsPost(
+      new Request('https://erp.local/api/edge/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mintedCannabis.rawToken}`,
+        },
+        body: JSON.stringify({
+          alertRuleId: ruleId,
+          deviceId,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-alert-old-${tag}`,
+          triggeredAt: '2026-12-06T12:05:00.000Z',
+          peakValueMilli: 30600,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(oldAlertRes.status).toBe(401);
+
+    // Rotated replacement token succeeds on /api/edge/rollups (201)
+    // Use a unique per-run [periodStart, periodEnd) window so repeated runs on a
+    // persistent database do not collide with the append-only unique constraint.
+    const rollupStart = new Date(
+      Date.now() + (Number.parseInt(tag, 16) % 1_000_000) * 1000,
+    );
+    const rollupEnd = new Date(rollupStart.getTime() + 3_600_000);
+    const newRollupRes = await handleEdgeRollupsPost(
+      new Request('https://erp.local/api/edge/rollups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rotated.rawToken}`,
+        },
+        body: JSON.stringify({
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-rollup-new-${tag}`,
+          periodStart: rollupStart.toISOString(),
+          periodEnd: rollupEnd.toISOString(),
+          avgTempMilliC: 24200,
+          avgLeafVpdMilliKpa: 960,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(newRollupRes.status).toBe(201);
+
+    // 3. Revoke replacement token -> immediately rejected with 401 on /api/edge/rollups and /api/edge/alerts
+    const revoked = await adminRepo.revokeEdgeToken(qapCtx, {
+      tokenId: rotated.newToken.id,
+      reason: 'RLS revocation check',
+    });
+    expect(revoked.changed).toBe(true);
+
+    const revokedRollupRes = await handleEdgeRollupsPost(
+      new Request('https://erp.local/api/edge/rollups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rotated.rawToken}`,
+        },
+        body: JSON.stringify({
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-rollup-revoked-${tag}`,
+          periodStart: rollupEnd.toISOString(),
+          periodEnd: new Date(rollupEnd.getTime() + 3_600_000).toISOString(),
+          avgTempMilliC: 24200,
+          avgLeafVpdMilliKpa: 960,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(revokedRollupRes.status).toBe(401);
+
+    const revokedAlertRes = await handleEdgeAlertsPost(
+      new Request('https://erp.local/api/edge/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rotated.rawToken}`,
+        },
+        body: JSON.stringify({
+          alertRuleId: ruleId,
+          deviceId,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-alert-revoked-${tag}`,
+          triggeredAt: '2026-12-06T12:10:00.000Z',
+          peakValueMilli: 30700,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(revokedAlertRes.status).toBe(401);
+
+    // 4. Cross-org FacilityAlertIncident isolation + acknowledgment with membershipId & AuditLog
+    const salvageIncidents = await adminRepo.listAlertIncidents(salvageCfoCtx, {
+      status: 'all',
+      limit: 50,
+    });
+    expect(
+      salvageIncidents.some((i) => i.id === alertBody1.incident.id),
+    ).toBe(false);
+
+    await expect(
+      adminRepo.acknowledgeAlertIncident(salvageCfoCtx, {
+        incidentId: alertBody1.incident.id,
+      }),
+    ).rejects.toMatchObject({ code: 'FACILITY_RESOURCE_NOT_FOUND' });
+
+    const acked = await adminRepo.acknowledgeAlertIncident(qapCtx, {
+      incidentId: alertBody1.incident.id,
+      notes: 'Verified cooling fan on',
+    });
+    expect(acked.changed).toBe(true);
+    expect(acked.incident.acknowledgedAt).not.toBeNull();
+    expect(acked.incident.acknowledgedByMembershipId).not.toBeNull();
+    expect(acked.incident.acknowledgedByUserId).toBe(CANNABIS_QAP);
+
+    // CHECK constraint rejects half-acknowledged state (acknowledgedAt set without acknowledgedByMembershipId)
+    await expect(
+      withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE "facility"."FacilityAlertIncident"
+          SET "acknowledgedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3),
+              "acknowledgedByMembershipId" = NULL
+          WHERE "id" = ${alertBody1.incident.id}::uuid
+        `;
+      }),
+    ).rejects.toThrow(/FacilityAlertIncident_ack_pairing_check/i);
   });
 });

@@ -3,7 +3,9 @@ export {
   EdgeTokenAuthError,
   assertEdgeGatewayRouteAllowed,
   authenticateEdgeTokenRequest,
+  computeEdgeTokenStatus,
   createPrismaEdgeTokenLookupRepository,
+  deriveEdgeTokenFingerprint,
   extractBearerToken,
   generateEdgeToken,
   hashEdgeToken,
@@ -15,6 +17,7 @@ export {
   type EdgeTokenErrorStatus,
   type EdgeTokenLookupRepository,
   type EdgeTokenRecord,
+  type EdgeTokenStatus,
 } from './edge-token-auth';
 export {
   FacilityOsError,
@@ -40,3 +43,45 @@ export {
   handleEdgeRollupsPost,
   type EdgeRouteHandlerDeps,
 } from './ingest-edge-webhook.use-case';
+export {
+  type AcknowledgeAlertIncidentRepoInput,
+  type AcknowledgeAlertIncidentResult,
+  type AlertIncidentFeedFilter,
+  type FacilityAdminRepository,
+  type FacilityAlertIncidentFeedItem,
+  type FacilityEdgeTokenSummary,
+  type FacilitySiteLocationOption,
+  type ListEdgeTokensAndLocationsResult,
+  type MintEdgeTokenRepoInput,
+  type MintEdgeTokenResult,
+  type RevokeEdgeTokenRepoInput,
+  type RevokeEdgeTokenResult,
+  type RotateEdgeTokenRepoInput,
+  type RotateEdgeTokenResult,
+} from './facility-admin.contracts';
+export {
+  createPrismaFacilityAdminRepository,
+  type FacilityAdminRepositoryOptions,
+} from './facility-admin.repository';
+export {
+  AcknowledgeAlertIncidentPayloadSchema,
+  ListAlertIncidentsQuerySchema,
+  MintEdgeTokenPayloadSchema,
+  RevokeEdgeTokenPayloadSchema,
+  RotateEdgeTokenPayloadSchema,
+  acknowledgeFacilityAlertIncident,
+  listFacilityAlertIncidents,
+  listFacilityEdgeTokens,
+  mintFacilityEdgeToken,
+  revokeFacilityEdgeToken,
+  rotateFacilityEdgeToken,
+} from './facility-admin.use-case';
+export {
+  handleAlertIncidentAcknowledgePost,
+  handleAlertIncidentsGet,
+  handleEdgeTokenRevokePost,
+  handleEdgeTokenRotatePost,
+  handleEdgeTokensGet,
+  handleEdgeTokensPost,
+  type FacilityAdminRouteHandlerDeps,
+} from './facility-admin.handler';
