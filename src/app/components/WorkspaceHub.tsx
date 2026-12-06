@@ -59,6 +59,15 @@ const CANNABIS_MODULE_LINKS: readonly HubModuleLink[] = [
     testId: 'hub-link-cannabis-scoreboard',
   },
   {
+    href: '/cannabis/orders',
+    title: 'B2B Wholesale Orders & A/R',
+    description:
+      'Allocate CoA-released bulk flower or clone lots, generate manifests/invoices, and track A/R payments.',
+    badge: 'Wholesale',
+    prefetch: false,
+    testId: 'hub-link-cannabis-orders',
+  },
+  {
     href: '/cannabis/facility',
     title: 'Facility Edge Tokens & Alerts',
     description:

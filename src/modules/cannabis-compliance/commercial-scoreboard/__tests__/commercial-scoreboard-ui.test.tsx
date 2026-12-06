@@ -197,6 +197,22 @@ function buildSnapshot(
         },
       ],
     },
+    actualB2bRevenue: {
+      revenueRecognitionBasis: 'NET_PRE_TAX_EXCLUDING_HST',
+      orderCount: 0,
+      preCutoffOrderCount: 0,
+      postCutoffOrderCount: 0,
+      billedPreTaxCadMinor: 0,
+      settledPreTaxCadMinor: 0,
+      outstandingPreTaxCadMinor: 0,
+      billedTaxExcludedCadMinor: 0,
+      preCutoffBilledPreTaxCadMinor: 0,
+      preCutoffSettledPreTaxCadMinor: 0,
+      postCutoffBilledPreTaxCadMinor: 0,
+      postCutoffSettledPreTaxCadMinor: 0,
+      flowerBilledPreTaxCadMinor: 0,
+      cloneBilledPreTaxCadMinor: 0,
+    },
     buyoutUnderwriting: {
       revenueBasis: 'POLICY_WHOLESALE_BENCHMARK',
       assumedWholesalePricePerGramCadMinor: 350,
@@ -213,6 +229,10 @@ function buildSnapshot(
       projectedRemainingPreCutoffDryFlowerTenthGrams: '3500000',
       projectedRemainingPreCutoffDryFlowerKg: '350.0000',
       projectedTotalPreCutoffOperatingEbitdaCadMinor: 210_000_000,
+      actualBilledPreTaxRevenueCadMinor: 0,
+      actualSettledPreTaxRevenueCadMinor: 0,
+      actualOutstandingPreTaxArCadMinor: 0,
+      actualSettledOperatingEbitdaCadMinor: -35_000_000,
       gate2Recommendation: 'GO',
       gate2Criteria: [
         {

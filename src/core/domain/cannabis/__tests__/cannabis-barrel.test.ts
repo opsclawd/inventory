@@ -42,6 +42,7 @@ describe('cannabis domain barrel exports & zero-DB/UI boundary audit', () => {
     const cannabisDir = join(__dirname, '..');
     const files = readdirSync(cannabisDir).filter((f) => f.endsWith('.ts'));
     expect(files.sort()).toEqual([
+      'b2b-wholesale-order.ts',
       'ctls-and-b300-calculators.ts',
       'destruction-and-release.ts',
       'index.ts',

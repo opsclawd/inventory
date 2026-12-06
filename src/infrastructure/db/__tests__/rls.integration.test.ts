@@ -41,6 +41,14 @@ import {
 } from '@/modules/facility-os';
 import { createAuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
 import { createPrismaAuthRepository } from '@/modules/shared-ops/auth/auth-context';
+import {
+  WholesaleOrdersService,
+  createPrismaWholesaleOrdersRepository,
+} from '@/modules/cannabis-compliance/wholesale-orders';
+import {
+  BuyoutScoreboardQueryService,
+  createPrismaScoreboardRepository,
+} from '@/modules/cannabis-compliance/commercial-scoreboard';
 import { handleHealthGet } from '@/modules/shared-ops/health/health-route.handler';
 import {
   createPrismaStorageSecurityRepository,
@@ -2969,5 +2977,218 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
         `;
       }),
     ).rejects.toThrow(/FacilityAlertIncident_ack_pairing_check/i);
+  });
+
+  it('Issue #41: enforces FORCE RLS, immutability triggers, atomic lot deduction + CTLS event on shippedAt, post-allocation hold block, and scoreboard pre-tax rollup as erp_app_user', async () => {
+    const strainId = randomUUID();
+    const flowerLotId = randomUUID();
+    const holdLotId = randomUUID();
+    const now = new Date();
+    const tag = randomUUID().slice(0, 8);
+
+    const qapCtx = {
+      organizationId: CANNABIS_ORG,
+      userId: CANNABIS_QAP,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+    };
+    const salvageCfoCtx = {
+      organizationId: SALVAGE_ORG,
+      userId: CFO_USER,
+      role: UserRole.ARCHITECT_CFO,
+    };
+
+    const qapSession = createAuthSessionContext({
+      userId: CANNABIS_QAP,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+      activeOrganizationId: CANNABIS_ORG,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      aal: 'aal2',
+      mfaEnrolled: true,
+      activeMemberships: [
+        {
+          membershipId: randomUUID(),
+          organizationId: CANNABIS_ORG,
+          organizationSlug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationName: 'Brockville Cannabis',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.CANNABIS_QAP_COMPLIANCE,
+          isDefaultWorkspace: true,
+        },
+      ],
+    });
+
+    // Seed isolated flower lots in CANNABIS_ORG via ownerPrisma (respecting UTC-safe casts)
+    await ownerPrisma.cannabisStrain.create({
+      data: {
+        id: strainId,
+        organizationId: CANNABIS_ORG,
+        name: `Issue41-Strain-${tag}`,
+      },
+    });
+    await ownerPrisma.cannabisLot.createMany({
+      data: [
+        {
+          id: flowerLotId,
+          organizationId: CANNABIS_ORG,
+          lotBarcode: `LOT-I41-FLW-${tag}`,
+          strainId,
+          lotStage: CannabisLotStage.DRIED_FLOWER,
+          pathogenStatus: 'CLEAN',
+          complianceHold: false,
+          qapReleasedAt: now,
+          qapReleasedByUserId: CANNABIS_QAP,
+          releaseProductClass: 'DRIED_CANNABIS',
+          labCoaStorageKey: `${CANNABIS_ORG}/evidence/coa-issue41-flw-${tag}.pdf`,
+          netMassTenthGrams: 10_000n,
+          flowerMassTenthGrams: 9_000n,
+          nonFlowerMassTenthGrams: 1_000n,
+          discreteUnits: 0,
+        },
+        {
+          id: holdLotId,
+          organizationId: CANNABIS_ORG,
+          lotBarcode: `LOT-I41-HLD-${tag}`,
+          strainId,
+          lotStage: CannabisLotStage.DRIED_FLOWER,
+          pathogenStatus: 'CLEAN',
+          complianceHold: false,
+          qapReleasedAt: now,
+          qapReleasedByUserId: CANNABIS_QAP,
+          releaseProductClass: 'DRIED_CANNABIS',
+          labCoaStorageKey: `${CANNABIS_ORG}/evidence/coa-issue41-hld-${tag}.pdf`,
+          netMassTenthGrams: 5_000n,
+          flowerMassTenthGrams: 5_000n,
+          nonFlowerMassTenthGrams: 0n,
+          discreteUnits: 0,
+        },
+      ],
+    });
+
+    const wholesaleService = new WholesaleOrdersService({
+      repository: createPrismaWholesaleOrdersRepository({
+        prisma: runtimePrisma,
+      }),
+      storage: new InMemoryStorageAdapter(),
+    });
+
+    // 1. Create order -> atomic lot deduction
+    const created = await wholesaleService.createOrder(qapSession, {
+      buyerName: `Ontario Buyer ${tag}`,
+      buyerLicenseNumber: `LIC-ON-${tag}`,
+      buyerJurisdiction: 'ON',
+      issueInvoiceImmediately: true,
+      lines: [
+        {
+          cannabisLotId: flowerLotId,
+          lineItemKind: 'BULK_FLOWER',
+          quantityTenthGrams: 2_000n, // 200.0 g @ $2.50/g = $500.00 (50,000 cents)
+          unitPriceCents: 250n,
+        },
+      ],
+    });
+
+    const deductedLot = await ownerPrisma.cannabisLot.findUniqueOrThrow({
+      where: { id: flowerLotId },
+    });
+    expect(deductedLot.netMassTenthGrams).toBe(8_000n);
+
+    // 2. Cross-tenant FORCE RLS isolation from ORG_SALVAGE
+    const crossOrgRows = await withTenantTransaction(
+      runtimePrisma,
+      salvageCfoCtx,
+      async (tx) =>
+        tx.cannabisWholesaleOrder.findMany({
+          where: { id: created.order.id },
+        }),
+    );
+    expect(crossOrgRows).toHaveLength(0);
+
+    // 3. Immutability triggers block DELETE on order and UPDATE/DELETE on lines
+    await expect(
+      withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+        await tx.$executeRaw`
+          DELETE FROM "cannabis"."CannabisWholesaleOrder"
+          WHERE "id" = ${created.order.id}::uuid
+        `;
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE "cannabis"."CannabisWholesaleOrderLine"
+          SET "unitPriceCents" = 1
+          WHERE "wholesaleOrderId" = ${created.order.id}::uuid
+        `;
+      }),
+    ).rejects.toThrow();
+
+    // 4. Mark shipped -> appends immutable B2B_WHOLESALE_TRANSFER CanonicalInventoryEvent
+    const shipped = await wholesaleService.transitionOrderLifecycle(
+      qapSession,
+      created.order.id,
+      { action: 'MARK_SHIPPED' },
+    );
+    expect(shipped.shippedAt).not.toBeNull();
+
+    const ctlsEvents = await ownerPrisma.canonicalInventoryEvent.findMany({
+      where: {
+        organizationId: CANNABIS_ORG,
+        wholesaleOrderId: created.order.id,
+      },
+    });
+    expect(ctlsEvents).toHaveLength(1);
+    expect(ctlsEvents[0]?.eventType).toBe('B2B_WHOLESALE_TRANSFER');
+    expect(ctlsEvents[0]?.netMassTenthGrams).toBe(-2_000n);
+
+    // 5. Record 50% payment -> PARTIAL -> verify buyout-scoreboard.query.ts pre-tax rollup
+    const totalCents = BigInt(created.order.totalCents);
+    const halfPaidCents = totalCents / 2n;
+    await wholesaleService.recordPayment(qapSession, created.order.id, {
+      amountCents: halfPaidCents,
+      paymentMethod: 'EFT_WIRE',
+      referenceNumber: `EFT-${tag}`,
+      idempotencyKey: `i41-pay-${tag}`,
+    });
+
+    const scoreboardService = new BuyoutScoreboardQueryService({
+      repository: createPrismaScoreboardRepository({ prisma: runtimePrisma }),
+    });
+    const scoreboard = await scoreboardService.getScoreboardSnapshot(
+      qapSession,
+    );
+    expect(scoreboard.actualB2bRevenue.billedPreTaxCadMinor).toBeGreaterThanOrEqual(
+      50_000,
+    );
+    expect(scoreboard.actualB2bRevenue.settledPreTaxCadMinor).toBeGreaterThanOrEqual(
+      25_000,
+    );
+
+    // 6. Post-allocation compliance hold blocks MARK_SHIPPED
+    const heldOrder = await wholesaleService.createOrder(qapSession, {
+      buyerName: `Hold Buyer ${tag}`,
+      buyerLicenseNumber: `LIC-HLD-${tag}`,
+      buyerJurisdiction: 'ON',
+      issueInvoiceImmediately: true,
+      lines: [
+        {
+          cannabisLotId: holdLotId,
+          lineItemKind: 'BULK_FLOWER',
+          quantityTenthGrams: 1_000n,
+          unitPriceCents: 200n,
+        },
+      ],
+    });
+    await ownerPrisma.cannabisLot.update({
+      where: { id: holdLotId },
+      data: { complianceHold: true },
+    });
+    await expect(
+      wholesaleService.transitionOrderLifecycle(
+        qapSession,
+        heldOrder.order.id,
+        { action: 'MARK_SHIPPED' },
+      ),
+    ).rejects.toThrow();
   });
 });

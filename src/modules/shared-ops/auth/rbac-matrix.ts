@@ -80,7 +80,8 @@ export type FunctionalRequirementId =
 export type RequirementId =
   | FunctionalRequirementId
   | 'AUTH-MEMBERSHIP'
-  | 'FACILITY-EDGE';
+  | 'FACILITY-EDGE'
+  | 'CANNABIS-B2B';
 
 export type CapabilityRestrictionScope =
   | 'NONE'
@@ -243,7 +244,11 @@ export type CapabilityId =
   | 'FACILITY-EDGE:tokens-read'
   | 'FACILITY-EDGE:tokens-manage'
   | 'FACILITY-EDGE:incidents-read'
-  | 'FACILITY-EDGE:incidents-acknowledge';
+  | 'FACILITY-EDGE:incidents-acknowledge'
+  // CANNABIS-B2B: Bulk B2B wholesale orders (flower & clones) & A/R settlement
+  | 'CANNABIS-B2B:read'
+  | 'CANNABIS-B2B:manage'
+  | 'CANNABIS-B2B:record-payment';
 
 export type CapabilityInput = CapabilityId | FunctionalRequirementId;
 
@@ -1254,6 +1259,31 @@ export const CAPABILITY_METADATA: Readonly<
     requiresAal2: false,
     restrictionScope: 'NONE',
   },
+  // CANNABIS-B2B
+  'CANNABIS-B2B:read': {
+    id: 'CANNABIS-B2B:read',
+    requirementId: 'CANNABIS-B2B',
+    action: 'read',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  'CANNABIS-B2B:manage': {
+    id: 'CANNABIS-B2B:manage',
+    requirementId: 'CANNABIS-B2B',
+    action: 'manage',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'CANNABIS-B2B:record-payment': {
+    id: 'CANNABIS-B2B:record-payment',
+    requirementId: 'CANNABIS-B2B',
+    action: 'record-payment',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
 };
 
 export const BASE_FR_PRIMARY_CAPABILITY: Readonly<
@@ -1388,6 +1418,9 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FACILITY-EDGE:tokens-manage',
     'FACILITY-EDGE:incidents-read',
     'FACILITY-EDGE:incidents-acknowledge',
+    'CANNABIS-B2B:read',
+    'CANNABIS-B2B:manage',
+    'CANNABIS-B2B:record-payment',
   ]),
 
   [UserRole.HUNTER_MECHANIC]: freezeSet([
@@ -1477,6 +1510,9 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FACILITY-EDGE:tokens-manage',
     'FACILITY-EDGE:incidents-read',
     'FACILITY-EDGE:incidents-acknowledge',
+    'CANNABIS-B2B:read',
+    'CANNABIS-B2B:manage',
+    'CANNABIS-B2B:record-payment',
   ]),
 
   [UserRole.NURSERY_CULTIVATION_TECH]: freezeSet([

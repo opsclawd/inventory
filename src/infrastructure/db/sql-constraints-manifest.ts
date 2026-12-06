@@ -766,6 +766,41 @@ export const EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS: readonly CheckConstraintSpe
       table: 'FacilityAlertIncident',
       name: 'FacilityAlertIncident_ack_pairing_check',
     },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrder',
+      name: 'CannabisWholesaleOrder_buyer_identity_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrder',
+      name: 'CannabisWholesaleOrder_shipment_pairing_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrder',
+      name: 'CannabisWholesaleOrder_currency_bounds_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrder',
+      name: 'CannabisWholesaleOrder_status_state_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrder',
+      name: 'CannabisWholesaleOrder_manifest_pairing_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrderLine',
+      name: 'CannabisWholesaleOrderLine_kind_qty_check',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesalePayment',
+      name: 'CannabisWholesalePayment_amount_ref_check',
+    },
   ];
 
 export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
@@ -861,6 +896,27 @@ export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
       'createdAt',
     ],
   },
+  {
+    schema: 'cannabis',
+    table: 'CannabisWholesaleOrder',
+    requiredPolicies: ['tenant_isolation_cannabis_wholesale_order'],
+    allowedRuntimePrivs: ['SELECT', 'INSERT', 'UPDATE'],
+    forbiddenRuntimePrivs: ['DELETE', 'TRUNCATE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisWholesaleOrderLine',
+    requiredPolicies: ['tenant_isolation_cannabis_wholesale_order_line'],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['UPDATE', 'DELETE', 'TRUNCATE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisWholesalePayment',
+    requiredPolicies: ['tenant_isolation_cannabis_wholesale_payment'],
+    allowedRuntimePrivs: ['SELECT', 'INSERT'],
+    forbiddenRuntimePrivs: ['UPDATE', 'DELETE', 'TRUNCATE'],
+  },
 ];
 
 export const EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS: readonly CompositeTenantFkSpec[] =
@@ -952,6 +1008,34 @@ export const EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS: readonly CompositeTenant
       targetTable: 'OrganizationMembership',
       targetColumn: 'userId',
     },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrderLine',
+      column: 'wholesaleOrderId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisWholesaleOrder',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrderLine',
+      column: 'cannabisLotId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisLot',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesalePayment',
+      column: 'wholesaleOrderId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisWholesaleOrder',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CanonicalInventoryEvent',
+      column: 'wholesaleOrderId',
+      targetSchema: 'cannabis',
+      targetTable: 'CannabisWholesaleOrder',
+    },
   ];
 
 export const EXPECTED_INCREMENTAL_TRIGGERS: readonly TriggerSpec[] = [
@@ -1010,6 +1094,30 @@ export const EXPECTED_INCREMENTAL_TRIGGERS: readonly TriggerSpec[] = [
     functionSchema: 'shared',
     functionName: 'prevent_audit_tampering',
     events: ['DELETE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisWholesaleOrder',
+    triggerName: 'lock_cannabis_wholesale_order_delete',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['DELETE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisWholesaleOrderLine',
+    triggerName: 'lock_cannabis_wholesale_order_line',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['UPDATE', 'DELETE'],
+  },
+  {
+    schema: 'cannabis',
+    table: 'CannabisWholesalePayment',
+    triggerName: 'lock_cannabis_wholesale_payment',
+    functionSchema: 'shared',
+    functionName: 'prevent_audit_tampering',
+    events: ['UPDATE', 'DELETE'],
   },
 ];
 
@@ -1253,6 +1361,24 @@ export const EXPECTED_EDGE_GATEWAY_RESTRICTIVE_POLICIES: readonly RestrictivePol
       table: 'FacilityAlertIncident',
       policyName: 'edge_gateway_deny_update_facility_alert_incident',
       command: 'UPDATE',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrder',
+      policyName: 'edge_gateway_deny_all_cannabis_wholesale_order',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesaleOrderLine',
+      policyName: 'edge_gateway_deny_all_cannabis_wholesale_order_line',
+      command: 'ALL',
+    },
+    {
+      schema: 'cannabis',
+      table: 'CannabisWholesalePayment',
+      policyName: 'edge_gateway_deny_all_cannabis_wholesale_payment',
+      command: 'ALL',
     },
   ];
 
@@ -2427,7 +2553,9 @@ export function validateIssue27MigrationSql(
       'EDGE_GATEWAY AS RESTRICTIVE policies must use null-safe IS DISTINCT FROM \'EDGE_GATEWAY\' rather than <> or !=.',
     );
   }
-  for (const pol of EXPECTED_EDGE_GATEWAY_RESTRICTIVE_POLICIES) {
+  for (const pol of EXPECTED_EDGE_GATEWAY_RESTRICTIVE_POLICIES.filter(
+    (p) => !p.table.startsWith('CannabisWholesale'),
+  )) {
     const tblRe = quoteTablePattern(pol.schema, pol.table);
     const stmt = statements.find((s) =>
       new RegExp(
@@ -2757,6 +2885,208 @@ export function validateIssue40MigrationSql(
     errors.push(
       'Helper "facility"."ensure_org_edge_gateway_service_user(uuid)" must REVOKE ALL FROM PUBLIC and GRANT EXECUTE TO erp_app_user.',
     );
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+export function validateIssue41MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 41 migration SQL is empty or missing.'],
+    };
+  }
+
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: [
+        'Issue 41 migration SQL contains only comments and no executable DDL.',
+      ],
+    };
+  }
+
+  const statements = splitSqlStatements(sql);
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push(
+      'Forbidden auth.jwt() reference detected in Issue 41 migration.',
+    );
+  }
+
+  if (
+    !/rolsuper\s*=\s*true\s+OR\s+rolbypassrls\s*=\s*true/i.test(sql) ||
+    !/RAISE\s+EXCEPTION/i.test(sql)
+  ) {
+    errors.push(
+      'Missing migration-time BYPASSRLS/SUPERUSER owner assertion in Issue 41 migration.',
+    );
+  }
+
+  if (
+    /DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) ||
+    /\b(?:CREATE|ALTER)\s+ROLE\b[^;]*\bBYPASSRLS\b/i.test(sql)
+  ) {
+    errors.push(
+      'Issue 41 migration must never disable or weaken ROW LEVEL SECURITY.',
+    );
+  }
+
+  if (/\bALL\s+TABLES\s+IN\s+SCHEMA\b/i.test(sql)) {
+    errors.push(
+      'Issue 41 migration must never use GRANT ... ALL TABLES IN SCHEMA.',
+    );
+  }
+
+  if (/\bALTER\s+DEFAULT\s+PRIVILEGES\b/i.test(sql)) {
+    errors.push(
+      'Issue 41 migration must never use ALTER DEFAULT PRIVILEGES.',
+    );
+  }
+
+  if (
+    !/ALTER\s+TYPE\s+"?cannabis"?\."?CanonicalCannabisEventType"?\s+ADD\s+VALUE\s+IF\s+NOT\s+EXISTS\s+'B2B_WHOLESALE_TRANSFER'/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Issue 41 migration must add B2B_WHOLESALE_TRANSFER to cannabis."CanonicalCannabisEventType".',
+    );
+  }
+
+  const requiredTables = [
+    'CannabisWholesaleOrder',
+    'CannabisWholesaleOrderLine',
+    'CannabisWholesalePayment',
+  ] as const;
+
+  for (const table of requiredTables) {
+    const createRegex = new RegExp(
+      `CREATE\\s+TABLE\\s+"?cannabis"?\\."?${table}"?\\s*\\(`,
+      'i',
+    );
+    if (!createRegex.test(sql)) {
+      errors.push(`Missing CREATE TABLE "cannabis"."${table}".`);
+    }
+
+    const enableRlsRegex = new RegExp(
+      `ALTER\\s+TABLE\\s+"?cannabis"?\\."?${table}"?\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+      'i',
+    );
+    const forceRlsRegex = new RegExp(
+      `ALTER\\s+TABLE\\s+"?cannabis"?\\."?${table}"?\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+      'i',
+    );
+    if (!enableRlsRegex.test(sql) || !forceRlsRegex.test(sql)) {
+      errors.push(
+        `Table "cannabis"."${table}" must enable and FORCE ROW LEVEL SECURITY.`,
+      );
+    }
+  }
+
+  const expectedRestrictivePolicies = [
+    {
+      table: 'CannabisWholesaleOrder',
+      policy: 'edge_gateway_deny_all_cannabis_wholesale_order',
+    },
+    {
+      table: 'CannabisWholesaleOrderLine',
+      policy: 'edge_gateway_deny_all_cannabis_wholesale_order_line',
+    },
+    {
+      table: 'CannabisWholesalePayment',
+      policy: 'edge_gateway_deny_all_cannabis_wholesale_payment',
+    },
+  ] as const;
+
+  for (const item of expectedRestrictivePolicies) {
+    const hasPolicy = statements.some((stmt) =>
+      new RegExp(
+        `CREATE\\s+POLICY\\s+"?${escapeRegExp(item.policy)}"?\\s+ON\\s+"?cannabis"?\\."?${item.table}"?\\s+AS\\s+RESTRICTIVE\\s+FOR\\s+ALL`,
+        'i',
+      ).test(stmt),
+    );
+    if (!hasPolicy) {
+      errors.push(
+        `Missing AS RESTRICTIVE EDGE_GATEWAY deny-all policy "${item.policy}" on "cannabis"."${item.table}".`,
+      );
+    }
+  }
+
+  const expectedFkPatterns = [
+    /FOREIGN\s+KEY\s*\(\s*"organizationId"\s*,\s*"wholesaleOrderId"\s*\)\s*REFERENCES\s+"cannabis"\."CannabisWholesaleOrder"\s*\(\s*"organizationId"\s*,\s*"id"\s*\)/i,
+    /FOREIGN\s+KEY\s*\(\s*"organizationId"\s*,\s*"cannabisLotId"\s*\)\s*REFERENCES\s+"cannabis"\."CannabisLot"\s*\(\s*"organizationId"\s*,\s*"id"\s*\)/i,
+  ];
+  for (const fkPattern of expectedFkPatterns) {
+    if (!fkPattern.test(sql)) {
+      errors.push(`Missing composite intra-tenant FK matching ${fkPattern.source}`);
+    }
+  }
+
+  const expectedChecks = [
+    'CannabisWholesaleOrder_buyer_identity_check',
+    'CannabisWholesaleOrder_shipment_pairing_check',
+    'CannabisWholesaleOrder_currency_bounds_check',
+    'CannabisWholesaleOrder_status_state_check',
+    'CannabisWholesaleOrder_manifest_pairing_check',
+    'CannabisWholesaleOrderLine_kind_qty_check',
+    'CannabisWholesalePayment_amount_ref_check',
+  ];
+  for (const checkName of expectedChecks) {
+    if (!sql.includes(checkName)) {
+      errors.push(`Missing CHECK constraint "${checkName}".`);
+    }
+  }
+
+  const expectedTriggers = [
+    'lock_cannabis_wholesale_order_delete',
+    'lock_cannabis_wholesale_order_line',
+    'lock_cannabis_wholesale_payment',
+  ];
+  for (const triggerName of expectedTriggers) {
+    if (!sql.includes(triggerName)) {
+      errors.push(`Missing immutability trigger "${triggerName}".`);
+    }
+  }
+
+  const orderGrant = statements.find(
+    (stmt) =>
+      /^GRANT\s+SELECT\s*,\s*INSERT\s*,\s*UPDATE\s+ON\s+TABLE\s+"?cannabis"?\."?CannabisWholesaleOrder"?\s+TO\s+erp_app_user$/i.test(
+        stmt,
+      ),
+  );
+  if (!orderGrant) {
+    errors.push(
+      'Missing explicit GRANT SELECT, INSERT, UPDATE on "cannabis"."CannabisWholesaleOrder" to erp_app_user.',
+    );
+  }
+
+  for (const appendOnlyTable of [
+    'CannabisWholesaleOrderLine',
+    'CannabisWholesalePayment',
+  ]) {
+    const appendGrant = statements.find((stmt) =>
+      new RegExp(
+        `^GRANT\\s+SELECT\\s*,\\s*INSERT\\s+ON\\s+TABLE\\s+"?cannabis"?\\."?${appendOnlyTable}"?\\s+TO\\s+erp_app_user$`,
+        'i',
+      ).test(stmt),
+    );
+    if (!appendGrant) {
+      errors.push(
+        `Missing explicit GRANT SELECT, INSERT on "cannabis"."${appendOnlyTable}" to erp_app_user.`,
+      );
+    }
   }
 
   return {
