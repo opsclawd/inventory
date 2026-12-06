@@ -342,7 +342,7 @@ export function createPrismaWholesaleOrdersRepository(options?: {
             year: number,
           ): Promise<string> {
             const lockKey = `${organizationId}:${year}`;
-            await prismaTx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+            await prismaTx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text AS "locked"`;
             const prefix = `B2B-BROCK-${year}-`;
             const existing = await prismaTx.cannabisWholesaleOrder.count({
               where: {
@@ -398,7 +398,6 @@ export function createPrismaWholesaleOrdersRepository(options?: {
                 lines: {
                   create: input.lines.map((line) => ({
                     id: line.id,
-                    organizationId: input.organizationId,
                     cannabisLotId: line.cannabisLotId,
                     lineItemKind: line.lineItemKind,
                     quantityTenthGrams: line.quantityTenthGrams,
