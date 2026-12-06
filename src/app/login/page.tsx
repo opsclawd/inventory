@@ -1,4 +1,5 @@
 import React from 'react';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { AuthError, resolveAuthSessionContext } from '@/modules/shared-ops/auth';
 import {
@@ -93,7 +94,31 @@ export default async function LoginPage({
           <p style={{ margin: '0 0 14px', fontSize: '14px', fontWeight: 600 }}>
             {nonUnauthError.message}
           </p>
-          <form action="/api/auth/logout" method="POST">
+          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+            {nonUnauthError.code === 'MFA_ENROLLMENT_REQUIRED' ? (
+              <Link
+                href="/settings/security"
+                data-testid="login-enroll-mfa-link"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: '56px',
+                  minWidth: '56px',
+                  padding: '0 20px',
+                  backgroundColor: '#0F172A',
+                  color: '#FFFFFF',
+                  border: '2px solid #0F172A',
+                  borderRadius: '8px',
+                  fontSize: '15px',
+                  fontWeight: 800,
+                  textDecoration: 'none',
+                }}
+              >
+                Enroll TOTP MFA
+              </Link>
+            ) : null}
+            <form action="/api/auth/logout" method="POST">
             <button
               type="submit"
               data-testid="login-auth-error-logout-button"
@@ -116,6 +141,7 @@ export default async function LoginPage({
               Sign Out Current Session
             </button>
           </form>
+          </div>
         </section>
       ) : null}
 

@@ -6,6 +6,7 @@ import {
   resolveAuthSessionContext,
   roleHasCapability,
 } from '@/modules/shared-ops/auth';
+import { resolveSupabasePublicEnv } from '@/modules/shared-ops/auth/auth-routes.handler';
 import { ComplianceClient } from './compliance-client';
 
 export const dynamic = 'force-dynamic';
@@ -32,6 +33,8 @@ export default async function CannabisCompliancePage(): Promise<React.ReactEleme
       'FR-CAN-04:sign-off',
     );
 
+    const { supabaseUrl, supabaseAnonKey } = resolveSupabasePublicEnv();
+
     return (
       <ComplianceClient
         organizationId={session.activeOrganizationId}
@@ -44,6 +47,8 @@ export default async function CannabisCompliancePage(): Promise<React.ReactEleme
         isSummaryOnly={accessMode === 'SUMMARY_ONLY'}
         canExport={canExport}
         canSignOff={canSignOff}
+        supabaseUrl={supabaseUrl}
+        supabaseAnonKey={supabaseAnonKey}
       />
     );
   } catch (error) {

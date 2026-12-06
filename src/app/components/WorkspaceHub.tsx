@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { OrganizationType } from '@prisma/client';
+import { OrganizationType, UserRole } from '@prisma/client';
 import type { AuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
 
 interface HubModuleLink {
@@ -123,9 +123,34 @@ export function WorkspaceHub({
   const isCannabisOrg =
     session.activeOrganizationType ===
     OrganizationType.CANNABIS_NURSERY_AND_PROCESSING;
-  const moduleLinks = isCannabisOrg
+  const baseLinks = isCannabisOrg
     ? CANNABIS_MODULE_LINKS
     : SALVAGE_MODULE_LINKS;
+
+  const sharedGovernanceLinks: HubModuleLink[] = [
+    {
+      href: '/settings/security',
+      title: 'Security & MFA',
+      description:
+        'Enroll, verify, or safely replace your TOTP authenticator (aal2) factor.',
+      badge: 'Security',
+      prefetch: false,
+      testId: 'hub-link-settings-security',
+    },
+  ];
+  if (session.role === UserRole.ARCHITECT_CFO) {
+    sharedGovernanceLinks.push({
+      href: '/admin/users',
+      title: 'User & Role Admin',
+      description:
+        'Onboard members by exact email, manage organization roles, and revoke access.',
+      badge: 'Admin',
+      prefetch: false,
+      testId: 'hub-link-admin-users',
+    });
+  }
+
+  const moduleLinks = [...baseLinks, ...sharedGovernanceLinks];
 
   const workspaceHeading = isCannabisOrg
     ? 'Brockville Cannabis Nursery & Processing Hub'

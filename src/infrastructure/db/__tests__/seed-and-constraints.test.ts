@@ -27,6 +27,7 @@ import {
   validateIssue25MigrationSql,
   validateIssue26MigrationSql,
   validateIssue27MigrationSql,
+  validateIssue39MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -331,6 +332,43 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
     expect(
       validateIssue27MigrationSql(
         `${sql0009}\nCREATE POLICY bad_jwt ON "facility"."FacilityDevice" FOR SELECT USING ((auth.jwt()->>'org_id')::uuid = "organizationId");\n`,
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue39MigrationSql against 0010_mfa_sync_and_user_onboarding/migration.sql and rejects weakened DDL', () => {
+    const sql0010 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0010_mfa_sync_and_user_onboarding/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue39MigrationSql(sql0010);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue39MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue39MigrationSql(
+        sql0010.replace(/SET search_path = ''/g, 'SET search_path = public'),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue39MigrationSql(
+        `${sql0010}\nGRANT INSERT ON TABLE "shared"."User" TO erp_app_user;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue39MigrationSql(
+        `${sql0010}\nGRANT UPDATE ("mfaEnrolled") ON TABLE "shared"."User" TO erp_app_user;\n`,
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue39MigrationSql(
+        sql0010.replace(
+          'GRANT EXECUTE ON FUNCTION "shared"."sync_user_mfa_enrolled"(boolean) TO erp_app_user;',
+          '',
+        ),
       ).ok,
     ).toBe(false);
   });

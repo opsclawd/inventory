@@ -2526,4 +2526,157 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       where: { id: revokedMembershipId },
     });
   });
+
+  it('Issue #39: enforces FORCE RLS user isolation, server-verified MFA sync, CFO-only onboarding, and immediate revocation denial under erp_app_user', async () => {
+    const {
+      createPrismaAuthRepository,
+    } = await import('@/modules/shared-ops/auth/auth-context');
+    const authRepo = createPrismaAuthRepository({ prisma: runtimePrisma });
+
+    const tag = randomUUID().slice(0, 8);
+    const salvageOnlyUserId = randomUUID();
+    const salvageOnlyEmail = `salvage-only-${tag}@example.ca`;
+    const cannabisNewUserId = randomUUID();
+    const cannabisNewEmail = `cannabis-new-${tag}@example.ca`;
+
+    // 1. Seed a salvage-only user via ownerPrisma (simulating another org's user)
+    await ownerPrisma.user.create({
+      data: {
+        id: salvageOnlyUserId,
+        email: salvageOnlyEmail,
+        fullName: `Salvage Only ${tag}`,
+        role: UserRole.ONTARIO_STRIPPER,
+        mfaEnrolled: false,
+        isActive: true,
+      },
+    });
+    const salvageMembership = await ownerPrisma.organizationMembership.create({
+      data: {
+        id: randomUUID(),
+        organizationId: SALVAGE_ORG,
+        userId: salvageOnlyUserId,
+        role: UserRole.ONTARIO_STRIPPER,
+        isActive: true,
+      },
+    });
+
+    // 2. Cross-org user enumeration against shared."User" from CANNABIS_ORG CFO returns 0 rows
+    const cannabisCfoCtx = {
+      organizationId: CANNABIS_ORG,
+      userId: CFO_USER,
+      role: UserRole.ARCHITECT_CFO,
+    };
+
+    const enumeratedUsers = await withTenantTransaction(
+      runtimePrisma,
+      cannabisCfoCtx,
+      async (tx) =>
+        tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"::text AS "id"
+          FROM "shared"."User"
+          WHERE "email" = ${salvageOnlyEmail}
+             OR "email" ILIKE ${`%${tag}%`}
+        `,
+    );
+    expect(enumeratedUsers).toHaveLength(0);
+
+    // 3. Direct UPDATE of shared."User"."mfaEnrolled" by erp_app_user is strictly blocked
+    await expect(
+      withTenantTransaction(runtimePrisma, cannabisCfoCtx, async (tx) =>
+        tx.$queryRaw`
+          UPDATE "shared"."User"
+          SET "mfaEnrolled" = true
+          WHERE "id" = ${CFO_USER}::uuid
+        `,
+      ),
+    ).rejects.toThrow();
+
+    // 4. shared.onboard_user_to_current_org creates User + OrganizationMembership + AuditLog for active org
+    const onboarded = await authRepo.onboardOrganizationMember!({
+      actorContext: cannabisCfoCtx,
+      provisionedUserId: cannabisNewUserId,
+      email: cannabisNewEmail,
+      fullName: `Cannabis Tech ${tag}`,
+      role: UserRole.NURSERY_CULTIVATION_TECH,
+      occurredAt: new Date('2026-12-01T12:00:00.000Z'),
+      auditId: randomUUID(),
+    });
+    expect(onboarded.userId).toBe(cannabisNewUserId.toLowerCase());
+    expect(onboarded.organizationId).toBe(CANNABIS_ORG.toLowerCase());
+    expect(onboarded.mfaEnrolled).toBe(false);
+    expect(onboarded.createdUser).toBe(true);
+
+    // Duplicate onboarding in same org fails with MEMBERSHIP_ALREADY_EXISTS
+    await expect(
+      authRepo.onboardOrganizationMember!({
+        actorContext: cannabisCfoCtx,
+        provisionedUserId: null,
+        email: cannabisNewEmail,
+        fullName: `Cannabis Tech ${tag}`,
+        role: UserRole.NURSERY_CULTIVATION_TECH,
+        occurredAt: new Date('2026-12-01T12:01:00.000Z'),
+        auditId: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: 'MEMBERSHIP_ALREADY_EXISTS' });
+
+    // Non-CFO caller cannot onboard
+    await expect(
+      authRepo.onboardOrganizationMember!({
+        actorContext: {
+          organizationId: CANNABIS_ORG,
+          userId: cannabisNewUserId,
+          role: UserRole.NURSERY_CULTIVATION_TECH,
+        },
+        provisionedUserId: randomUUID(),
+        email: `blocked-${tag}@example.ca`,
+        fullName: 'Blocked',
+        role: UserRole.NURSERY_CULTIVATION_TECH,
+        occurredAt: new Date('2026-12-01T12:02:00.000Z'),
+        auditId: randomUUID(),
+      }),
+    ).rejects.toThrow();
+
+    // 5. shared.sync_user_mfa_enrolled updates only current_user_id()
+    const syncedTrue = await authRepo.syncUserMfaEnrolled!(
+      cannabisNewUserId,
+      true,
+    );
+    expect(syncedTrue).toBe(true);
+    const updatedUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: { id: cannabisNewUserId },
+    });
+    expect(updatedUser.mfaEnrolled).toBe(true);
+
+    // 6. Revoking membership immediately denies withTenantTransaction
+    const deactivated = await authRepo.deactivateOrganizationMembership({
+      actorContext: cannabisCfoCtx,
+      membershipId: onboarded.membershipId,
+      reason: 'RLS revocation test',
+      occurredAt: new Date('2026-12-01T12:05:00.000Z'),
+      auditId: randomUUID(),
+    });
+    expect(deactivated.membership.isActive).toBe(false);
+    expect(deactivated.membership.deactivatedAt).not.toBeNull();
+    expect(deactivated.membership.revocationReason).toBe('RLS revocation test');
+
+    await expect(
+      withTenantTransaction(
+        runtimePrisma,
+        {
+          organizationId: CANNABIS_ORG,
+          userId: cannabisNewUserId,
+          role: UserRole.NURSERY_CULTIVATION_TECH,
+        },
+        async (tx) => tx.organizationMembership.findMany(),
+      ),
+    ).rejects.toMatchObject({ code: 'TENANT_CONTEXT_UNAUTHORIZED' });
+
+    // Cleanup mutable memberships only (never DELETE from append-only AuditLog)
+    await ownerPrisma.organizationMembership.delete({
+      where: { id: salvageMembership.id },
+    });
+    await ownerPrisma.organizationMembership.delete({
+      where: { id: onboarded.membershipId },
+    });
+  });
 });

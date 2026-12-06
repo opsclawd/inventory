@@ -13,9 +13,16 @@ export {
   type BootstrapMembershipRecord,
   type BootstrapUserRecord,
   type DeactivateMembershipRepoInput,
+  type MembershipRoleUpdateResult,
   type MembershipTransitionResult,
   type MembershipTransitionSnapshot,
+  type OnboardUserRepoInput,
+  type OnboardUserResult,
+  type OrganizationMemberSummary,
   type ReactivateMembershipRepoInput,
+  type SupabaseAdminAuthPort,
+  type SupabaseAdminProvisionResult,
+  type UpdateMembershipRoleRepoInput,
   type WorkspaceSwitchRepoInput,
 } from './auth.contracts';
 export {
@@ -64,3 +71,21 @@ export {
   OrganizationWorkspaceSwitcher,
   type OrganizationWorkspaceSwitcherProps,
 } from '@/app/components/OrganizationWorkspaceSwitcher';
+export {
+  handleMfaSyncPost,
+  type MfaSyncHandlerDeps,
+  type SupabaseMfaServerClient,
+} from './mfa-sync.handler';
+export {
+  createSupabaseAdminAuthPort,
+  listOrganizationMembers,
+  onboardOrganizationMemberByEmail,
+  updateOrganizationMembershipRole,
+  type AdminUsersDeps,
+} from './admin-users.use-case';
+export {
+  handleAdminUserMembershipPatch,
+  handleAdminUsersGet,
+  handleAdminUsersPost,
+  type AdminUsersHandlerDeps,
+} from './admin-users.handler';

@@ -26,9 +26,14 @@ import {
   createAuthSessionContext,
   type DeactivateMembershipRepoInput,
   isValidUuid,
+  type MembershipRoleUpdateResult,
   type MembershipTransitionResult,
   type MembershipTransitionSnapshot,
+  type OnboardUserRepoInput,
+  type OnboardUserResult,
+  type OrganizationMemberSummary,
   type ReactivateMembershipRepoInput,
+  type UpdateMembershipRoleRepoInput,
   type WorkspaceSwitchRepoInput,
 } from './auth.contracts';
 import {
@@ -62,6 +67,7 @@ export interface SupabaseServerAuthClient {
 
 export interface ResolveAuthSessionOptions {
   readonly isMutationContext?: boolean;
+  readonly allowPendingMfaEnrollment?: boolean;
   readonly repository?: AuthRepository;
   readonly supabaseClientFactory?: (params: {
     supabaseUrl: string;
@@ -765,6 +771,496 @@ export function createPrismaAuthRepository(options?: {
         },
       );
     },
+
+    async syncUserMfaEnrolled(
+      userId: string,
+      mfaEnrolled: boolean,
+    ): Promise<boolean> {
+      const normalizedUserId = assertValidUuid(
+        userId,
+        'userId',
+        'UNAUTHENTICATED',
+      );
+      const prisma = await resolveRuntimePrisma(explicitPrisma);
+      try {
+        const result = await withAuthBootstrapTransaction(
+          prisma,
+          normalizedUserId,
+          async (tx) => {
+            const rows = await tx.$queryRaw<Array<{ synced: boolean }>>`
+              SELECT "shared"."sync_user_mfa_enrolled"(${mfaEnrolled}) AS "synced"
+            `;
+            return rows[0]?.synced ?? false;
+          },
+        );
+        return result;
+      } catch (error) {
+        translateTenantContextError(error);
+      }
+    },
+
+    async listOrganizationMembers(
+      actorContext: TenantExecutionContext,
+    ): Promise<readonly OrganizationMemberSummary[]> {
+      const organizationId = assertValidUuid(
+        actorContext.organizationId,
+        'actorContext.organizationId',
+        'TENANT_SCOPE_MISMATCH',
+      );
+      const actorUserId = assertValidUuid(
+        actorContext.userId,
+        'actorContext.userId',
+        'UNAUTHENTICATED',
+      );
+      const prisma = await resolveRuntimePrisma(explicitPrisma);
+      return runWithTenantTxAuthBoundary(
+        prisma,
+        {
+          organizationId,
+          userId: actorUserId,
+          role: actorContext.role,
+        },
+        async (tx) => {
+          const rows = await tx.$queryRaw<
+            Array<{
+              membershipId: string;
+              organizationId: string;
+              userId: string;
+              email: string;
+              fullName: string;
+              role: string;
+              isDefaultWorkspace: boolean;
+              isActive: boolean;
+              mfaEnrolled: boolean;
+              deactivatedAt: Date | null;
+              deactivatedById: string | null;
+              revocationReason: string | null;
+            }>
+          >`
+            SELECT
+              m."id"::text AS "membershipId",
+              m."organizationId"::text AS "organizationId",
+              m."userId"::text AS "userId",
+              u."email",
+              u."fullName",
+              m."role"::text AS "role",
+              m."isDefaultWorkspace",
+              m."isActive",
+              u."mfaEnrolled",
+              m."deactivatedAt",
+              m."deactivatedById"::text AS "deactivatedById",
+              m."revocationReason"
+            FROM "shared"."OrganizationMembership" m
+            INNER JOIN "shared"."User" u ON u."id" = m."userId"
+            WHERE m."organizationId" = ${organizationId}::uuid
+            ORDER BY m."isActive" DESC, u."fullName" ASC, u."email" ASC
+          `;
+
+          return rows.map((row) => ({
+            membershipId: row.membershipId.toLowerCase(),
+            organizationId: row.organizationId.toLowerCase(),
+            userId: row.userId.toLowerCase(),
+            email: row.email,
+            fullName: row.fullName,
+            role: row.role as UserRole,
+            isDefaultWorkspace: row.isDefaultWorkspace,
+            isActive: row.isActive,
+            mfaEnrolled: row.mfaEnrolled,
+            deactivatedAt: row.deactivatedAt,
+            deactivatedById: row.deactivatedById
+              ? row.deactivatedById.toLowerCase()
+              : null,
+            revocationReason: row.revocationReason,
+          }));
+        },
+      );
+    },
+
+    async updateOrganizationMembershipRole(
+      input: UpdateMembershipRoleRepoInput,
+    ): Promise<MembershipRoleUpdateResult> {
+      const organizationId = assertValidUuid(
+        input.actorContext.organizationId,
+        'actorContext.organizationId',
+        'TENANT_SCOPE_MISMATCH',
+      );
+      const actorUserId = assertValidUuid(
+        input.actorContext.userId,
+        'actorContext.userId',
+        'UNAUTHENTICATED',
+      );
+      const membershipId = assertValidUuid(
+        input.membershipId,
+        'membershipId',
+        'INVALID_AUTH_INPUT',
+      );
+      const auditId = assertValidUuid(
+        input.auditId,
+        'auditId',
+        'INVALID_AUTH_INPUT',
+      );
+      if (input.nextRole === UserRole.EDGE_GATEWAY) {
+        throw new AuthError(
+          'CAPABILITY_FORBIDDEN',
+          'EDGE_GATEWAY cannot be assigned via user role administration.',
+        );
+      }
+
+      const prisma = await resolveRuntimePrisma(explicitPrisma);
+      return runWithTenantTxAuthBoundary(
+        prisma,
+        {
+          organizationId,
+          userId: actorUserId,
+          role: input.actorContext.role,
+        },
+        async (tx) => {
+          // 1. Lock active organization & verify organizationType
+          const orgRows = await tx.$queryRaw<
+            Array<{ organizationType: string; isActive: boolean }>
+          >`
+            SELECT o."organizationType"::text AS "organizationType", o."isActive"
+            FROM "shared"."Organization" o
+            WHERE o."id" = ${organizationId}::uuid
+            FOR UPDATE
+          `;
+          const org = orgRows[0];
+          if (!org || !org.isActive) {
+            throw new AuthError(
+              'MEMBERSHIP_REVOKED_OR_INACTIVE',
+              'Active organization is unavailable.',
+            );
+          }
+
+          if (
+            !isRoleAllowedInOrganizationType(
+              input.nextRole,
+              org.organizationType as OrganizationType,
+            )
+          ) {
+            throw new AuthError(
+              'CAPABILITY_FORBIDDEN',
+              `Role ${input.nextRole} is not allowed in organization type ${org.organizationType}.`,
+            );
+          }
+
+          // 2. Recheck live active ARCHITECT_CFO actor + MFA enrollment
+          const actorRows = await tx.$queryRaw<
+            Array<{
+              role: string;
+              membershipActive: boolean;
+              userActive: boolean;
+              mfaEnrolled: boolean;
+            }>
+          >`
+            SELECT
+              m."role"::text AS "role",
+              m."isActive" AS "membershipActive",
+              u."isActive" AS "userActive",
+              u."mfaEnrolled" AS "mfaEnrolled"
+            FROM "shared"."OrganizationMembership" m
+            INNER JOIN "shared"."User" u ON u."id" = m."userId"
+            WHERE m."organizationId" = ${organizationId}::uuid
+              AND m."userId" = ${actorUserId}::uuid
+            FOR UPDATE OF m
+          `;
+          const actorRow = actorRows[0];
+          if (
+            !actorRow ||
+            !actorRow.membershipActive ||
+            !actorRow.userActive
+          ) {
+            throw new AuthError(
+              'MEMBERSHIP_REVOKED_OR_INACTIVE',
+              'Actor membership or user account is inactive.',
+            );
+          }
+          if (actorRow.role !== UserRole.ARCHITECT_CFO) {
+            throw new AuthError(
+              'CAPABILITY_FORBIDDEN',
+              'Only an active ARCHITECT_CFO may update membership roles.',
+            );
+          }
+          if (!actorRow.mfaEnrolled) {
+            throw new AuthError(
+              'MFA_ENROLLMENT_REQUIRED',
+              'MFA enrollment is required for membership administration.',
+            );
+          }
+
+          // 3. Lock target membership in the active organization
+          const targetRows = await tx.$queryRaw<
+            Array<RawMembershipRow & { userIsActive: boolean }>
+          >`
+            SELECT
+              m."id"::text AS "id",
+              m."organizationId"::text AS "organizationId",
+              m."userId"::text AS "userId",
+              m."role"::text AS "role",
+              m."isDefaultWorkspace",
+              m."isActive",
+              m."deactivatedAt",
+              m."deactivatedById"::text AS "deactivatedById",
+              m."revocationReason",
+              u."isActive" AS "userIsActive"
+            FROM "shared"."OrganizationMembership" m
+            INNER JOIN "shared"."User" u ON u."id" = m."userId"
+            WHERE m."id" = ${membershipId}::uuid
+              AND m."organizationId" = ${organizationId}::uuid
+            FOR UPDATE OF m
+          `;
+          const target = targetRows[0];
+          if (!target) {
+            throw new AuthError(
+              'MEMBERSHIP_REVOKED_OR_INACTIVE',
+              'Target membership is unavailable or outside the active organization.',
+            );
+          }
+
+          const previousRole = target.role as UserRole;
+          if (previousRole === input.nextRole) {
+            return {
+              changed: false,
+              auditId: null,
+              previousRole,
+              membership: toMembershipSnapshot(target),
+            };
+          }
+
+          // 4. Protect last active/effective ARCHITECT_CFO from demotion
+          if (
+            previousRole === UserRole.ARCHITECT_CFO &&
+            target.isActive &&
+            input.nextRole !== UserRole.ARCHITECT_CFO
+          ) {
+            const countRows = await tx.$queryRaw<
+              Array<{ activeCfoCount: number }>
+            >`
+              SELECT COUNT(*)::int AS "activeCfoCount"
+              FROM "shared"."OrganizationMembership" m
+              INNER JOIN "shared"."User" u ON u."id" = m."userId"
+              WHERE m."organizationId" = ${organizationId}::uuid
+                AND m."role" = 'ARCHITECT_CFO'::"shared"."UserRole"
+                AND m."isActive" = true
+                AND u."isActive" = true
+            `;
+            const currentEffectiveCfoCount = countRows[0]?.activeCfoCount ?? 0;
+            const remainingEffectiveCfoCount =
+              currentEffectiveCfoCount - (target.userIsActive ? 1 : 0);
+            if (remainingEffectiveCfoCount < 1) {
+              throw new AuthError(
+                'LAST_ACTIVE_CFO_PROTECTED',
+                'Cannot change the role of the last active ARCHITECT_CFO in this organization.',
+              );
+            }
+          }
+
+          const previousStateJson = JSON.stringify({
+            role: previousRole,
+            isActive: target.isActive,
+          });
+          const nextStateJson = JSON.stringify({
+            role: input.nextRole,
+            isActive: target.isActive,
+          });
+
+          const updatedRows = await tx.$queryRaw<
+            Array<RawMembershipRow & { auditId: string }>
+          >`
+            WITH inserted_audit AS (
+              INSERT INTO "shared"."AuditLog" (
+                "id",
+                "organizationId",
+                "actorUserId",
+                "entityType",
+                "entityId",
+                "action",
+                "previousState",
+                "nextState",
+                "ipAddress",
+                "createdAt"
+              )
+              VALUES (
+                ${auditId}::uuid,
+                ${organizationId}::uuid,
+                ${actorUserId}::uuid,
+                'OrganizationMembership',
+                ${membershipId},
+                'MEMBERSHIP_ROLE_UPDATED',
+                ${previousStateJson}::jsonb,
+                ${nextStateJson}::jsonb,
+                NULL,
+                (${input.occurredAt}::timestamptz AT TIME ZONE 'UTC')
+              )
+              RETURNING "id"::text AS "auditId"
+            )
+            UPDATE "shared"."OrganizationMembership" AS m
+            SET
+              "role" = ${input.nextRole}::"shared"."UserRole",
+              "updatedAt" = (${input.occurredAt}::timestamptz AT TIME ZONE 'UTC')
+            FROM inserted_audit AS a
+            WHERE m."id" = ${membershipId}::uuid
+              AND m."organizationId" = ${organizationId}::uuid
+            RETURNING
+              m."id"::text AS "id",
+              m."organizationId"::text AS "organizationId",
+              m."userId"::text AS "userId",
+              m."role"::text AS "role",
+              m."isDefaultWorkspace",
+              m."isActive",
+              m."deactivatedAt",
+              m."deactivatedById"::text AS "deactivatedById",
+              m."revocationReason",
+              a."auditId"
+          `;
+
+          const updated = updatedRows[0];
+          if (!updated) {
+            throw new AuthError(
+              'MEMBERSHIP_REVOKED_OR_INACTIVE',
+              'Membership role could not be updated due to concurrent state change.',
+            );
+          }
+
+          return {
+            changed: true,
+            auditId: updated.auditId.toLowerCase(),
+            previousRole,
+            membership: toMembershipSnapshot(updated),
+          };
+        },
+      );
+    },
+
+    async onboardOrganizationMember(
+      input: OnboardUserRepoInput,
+    ): Promise<OnboardUserResult> {
+      const organizationId = assertValidUuid(
+        input.actorContext.organizationId,
+        'actorContext.organizationId',
+        'TENANT_SCOPE_MISMATCH',
+      );
+      const actorUserId = assertValidUuid(
+        input.actorContext.userId,
+        'actorContext.userId',
+        'UNAUTHENTICATED',
+      );
+      const auditId = assertValidUuid(
+        input.auditId,
+        'auditId',
+        'INVALID_AUTH_INPUT',
+      );
+      const provisionedUserId =
+        input.provisionedUserId === null
+          ? null
+          : assertValidUuid(
+              input.provisionedUserId,
+              'provisionedUserId',
+              'INVALID_AUTH_INPUT',
+            );
+
+      const prisma = await resolveRuntimePrisma(explicitPrisma);
+      try {
+        return await runWithTenantTxAuthBoundary(
+          prisma,
+          {
+            organizationId,
+            userId: actorUserId,
+            role: input.actorContext.role,
+          },
+          async (tx) => {
+            const rows = await tx.$queryRaw<
+              Array<{
+                membershipId: string;
+                organizationId: string;
+                userId: string;
+                email: string;
+                fullName: string;
+                role: string;
+                isActive: boolean;
+                mfaEnrolled: boolean;
+                createdUser: boolean;
+              }>
+            >`
+              SELECT
+                r."membershipId"::text AS "membershipId",
+                r."organizationId"::text AS "organizationId",
+                r."userId"::text AS "userId",
+                r."email",
+                r."fullName",
+                r."role",
+                r."isActive",
+                r."mfaEnrolled",
+                r."createdUser"
+              FROM "shared"."onboard_user_to_current_org"(
+                ${provisionedUserId}::uuid,
+                ${input.email},
+                ${input.fullName},
+                ${input.role}::"shared"."UserRole",
+                ${auditId}::uuid,
+                (${input.occurredAt}::timestamptz AT TIME ZONE 'UTC')::timestamp(3)
+              ) AS r
+            `;
+
+            const row = rows[0];
+            if (!row) {
+              throw new AuthError(
+                'INVALID_AUTH_INPUT',
+                'User onboarding did not return a membership record.',
+              );
+            }
+
+            return {
+              membershipId: row.membershipId.toLowerCase(),
+              organizationId: row.organizationId.toLowerCase(),
+              userId: row.userId.toLowerCase(),
+              email: row.email,
+              fullName: row.fullName,
+              role: row.role as UserRole,
+              isActive: row.isActive,
+              mfaEnrolled: row.mfaEnrolled,
+              createdUser: row.createdUser,
+            };
+          },
+        );
+      } catch (error) {
+        if (error instanceof AuthError) {
+          throw error;
+        }
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes('MEMBERSHIP_ALREADY_EXISTS')) {
+          throw new AuthError(
+            'MEMBERSHIP_ALREADY_EXISTS',
+            'User is already a member of this organization.',
+          );
+        }
+        if (msg.includes('MFA_ENROLLMENT_REQUIRED')) {
+          throw new AuthError(
+            'MFA_ENROLLMENT_REQUIRED',
+            'Actor ARCHITECT_CFO must have MFA enrolled.',
+          );
+        }
+        if (msg.includes('CAPABILITY_FORBIDDEN')) {
+          throw new AuthError(
+            'CAPABILITY_FORBIDDEN',
+            'Role is forbidden or incompatible with the active organization.',
+          );
+        }
+        if (msg.includes('MEMBERSHIP_REVOKED_OR_INACTIVE')) {
+          throw new AuthError(
+            'MEMBERSHIP_REVOKED_OR_INACTIVE',
+            'Actor or target account is inactive or revoked.',
+          );
+        }
+        if (msg.includes('INVALID_AUTH_INPUT')) {
+          throw new AuthError(
+            'INVALID_AUTH_INPUT',
+            'Invalid user onboarding input.',
+          );
+        }
+        throw error;
+      }
+    },
   };
 }
 
@@ -777,8 +1273,15 @@ export function resolveSessionFromBootstrapRecord(params: {
   readonly aal: AssuranceLevel;
   readonly selectedOrganizationId?: string | null;
   readonly bootstrap: BootstrapUserRecord | null;
+  readonly allowPendingMfaEnrollment?: boolean;
 }): AuthSessionContext {
-  const { userId, aal, selectedOrganizationId, bootstrap } = params;
+  const {
+    userId,
+    aal,
+    selectedOrganizationId,
+    bootstrap,
+    allowPendingMfaEnrollment = false,
+  } = params;
 
   if (!bootstrap || !bootstrap.isActive) {
     throw new AuthError(
@@ -867,6 +1370,7 @@ export function resolveSessionFromBootstrapRecord(params: {
   }
 
   if (
+    !allowPendingMfaEnrollment &&
     roleRequiresMfaEnrollment(selectedMembership.role) &&
     !bootstrap.mfaEnrolled
   ) {
@@ -1042,6 +1546,7 @@ export async function resolveAuthSessionContext(
     aal: claims.aal,
     selectedOrganizationId: selectedOrgCookie,
     bootstrap,
+    allowPendingMfaEnrollment: options.allowPendingMfaEnrollment,
   });
 }
 

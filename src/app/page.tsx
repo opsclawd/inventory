@@ -1,4 +1,5 @@
 import React from 'react';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { AuthError, resolveAuthSessionContext } from '@/modules/shared-ops/auth';
 import { WorkspaceHub } from './components/WorkspaceHub';
@@ -52,7 +53,31 @@ export default async function HomePage(): Promise<React.ReactElement> {
       <p style={{ fontSize: '15px', fontWeight: 600, marginBottom: '20px' }}>
         {errorMessage}
       </p>
-      <form action="/api/auth/logout" method="POST">
+      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+        {errorCode === 'MFA_ENROLLMENT_REQUIRED' ? (
+          <Link
+            href="/settings/security"
+            data-testid="access-denied-enroll-mfa-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '56px',
+              minWidth: '56px',
+              padding: '0 20px',
+              backgroundColor: '#0F172A',
+              color: '#FFFFFF',
+              border: '2px solid #0F172A',
+              borderRadius: '8px',
+              fontSize: '16px',
+              fontWeight: 800,
+              textDecoration: 'none',
+            }}
+          >
+            Enroll TOTP MFA
+          </Link>
+        ) : null}
+        <form action="/api/auth/logout" method="POST">
         <button
           type="submit"
           data-testid="access-denied-logout-button"
@@ -75,6 +100,7 @@ export default async function HomePage(): Promise<React.ReactElement> {
           Sign Out
         </button>
       </form>
+      </div>
     </main>
   );
 }
