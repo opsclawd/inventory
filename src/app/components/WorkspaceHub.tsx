@@ -59,6 +59,15 @@ const CANNABIS_MODULE_LINKS: readonly HubModuleLink[] = [
     testId: 'hub-link-cannabis-scoreboard',
   },
   {
+    href: '/cannabis/facility',
+    title: 'Facility Edge Tokens & Alerts',
+    description:
+      'Manage gateway API credentials (aal2) and acknowledge room climate alert incidents.',
+    badge: 'Facility OS',
+    prefetch: false,
+    testId: 'hub-link-cannabis-facility',
+  },
+  {
     href: '/expenses',
     title: 'Shared Expenses',
     description:

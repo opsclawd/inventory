@@ -77,7 +77,10 @@ export type FunctionalRequirementId =
   | 'FR-CAN-03'
   | 'FR-CAN-04';
 
-export type RequirementId = FunctionalRequirementId | 'AUTH-MEMBERSHIP';
+export type RequirementId =
+  | FunctionalRequirementId
+  | 'AUTH-MEMBERSHIP'
+  | 'FACILITY-EDGE';
 
 export type CapabilityRestrictionScope =
   | 'NONE'
@@ -235,7 +238,12 @@ export type CapabilityId =
   | 'AUTH-MEMBERSHIP:update-role'
   | 'AUTH-MEMBERSHIP:onboard'
   | 'AUTH-MEMBERSHIP:deactivate'
-  | 'AUTH-MEMBERSHIP:reactivate';
+  | 'AUTH-MEMBERSHIP:reactivate'
+  // FACILITY-EDGE: Facility OS edge tokens & alert incidents
+  | 'FACILITY-EDGE:tokens-read'
+  | 'FACILITY-EDGE:tokens-manage'
+  | 'FACILITY-EDGE:incidents-read'
+  | 'FACILITY-EDGE:incidents-acknowledge';
 
 export type CapabilityInput = CapabilityId | FunctionalRequirementId;
 
@@ -1213,6 +1221,39 @@ export const CAPABILITY_METADATA: Readonly<
     requiresAal2: true,
     restrictionScope: 'NONE',
   },
+  // Facility OS edge tokens & alert incidents
+  'FACILITY-EDGE:tokens-read': {
+    id: 'FACILITY-EDGE:tokens-read',
+    requirementId: 'FACILITY-EDGE',
+    action: 'tokens-read',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  'FACILITY-EDGE:tokens-manage': {
+    id: 'FACILITY-EDGE:tokens-manage',
+    requirementId: 'FACILITY-EDGE',
+    action: 'tokens-manage',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'FACILITY-EDGE:incidents-read': {
+    id: 'FACILITY-EDGE:incidents-read',
+    requirementId: 'FACILITY-EDGE',
+    action: 'incidents-read',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  'FACILITY-EDGE:incidents-acknowledge': {
+    id: 'FACILITY-EDGE:incidents-acknowledge',
+    requirementId: 'FACILITY-EDGE',
+    action: 'incidents-acknowledge',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
 };
 
 export const BASE_FR_PRIMARY_CAPABILITY: Readonly<
@@ -1343,6 +1384,10 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'AUTH-MEMBERSHIP:onboard',
     'AUTH-MEMBERSHIP:deactivate',
     'AUTH-MEMBERSHIP:reactivate',
+    'FACILITY-EDGE:tokens-read',
+    'FACILITY-EDGE:tokens-manage',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
   ]),
 
   [UserRole.HUNTER_MECHANIC]: freezeSet([
@@ -1371,6 +1416,8 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-02:execute-run',
     'FR-CAN-03:witness',
     'FR-CAN-04:read-summary',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
   ]),
 
   [UserRole.ONTARIO_STRIPPER]: freezeSet([
@@ -1426,6 +1473,10 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-04:delete',
     'FR-CAN-04:sign-off',
     'FR-CAN-04:export',
+    'FACILITY-EDGE:tokens-read',
+    'FACILITY-EDGE:tokens-manage',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
   ]),
 
   [UserRole.NURSERY_CULTIVATION_TECH]: freezeSet([
@@ -1435,6 +1486,8 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-02:execute-run',
     'FR-CAN-03:execute',
     'FR-CAN-03:witness',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
   ]),
 
   // EDGE_GATEWAY tokens/roles are restricted exclusively to /api/edge/* webhook endpoints

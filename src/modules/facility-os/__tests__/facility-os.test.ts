@@ -218,6 +218,8 @@ function createInMemoryFacilityHarness() {
         triggeredAt: command.triggeredAt,
         peakValueMilli: command.peakValueMilli,
         acknowledgedByUserId: null,
+        acknowledgedAt: null,
+        acknowledgedByMembershipId: null,
         resolvedAt: null,
         notes: command.notes,
         createdAt: new Date(),
@@ -424,7 +426,7 @@ describe('Issue #27: Facility OS Edge Token Auth & Webhook Ingestion (Offline)',
       ),
     ).rejects.toMatchObject({ status: 401, code: 'EDGE_TOKEN_EXPIRED' });
 
-    // Revoked token -> 403
+    // Revoked token -> 401
     harness.state.tokens.set(tokenHash, {
       ...harness.state.tokens.get(tokenHash)!,
       revokedAt: new Date('2026-11-30T00:00:00.000Z'),
@@ -437,7 +439,7 @@ describe('Issue #27: Facility OS Edge Token Auth & Webhook Ingestion (Offline)',
         }),
         { repository: harness.tokenLookupRepo, clock: () => fixedNow },
       ),
-    ).rejects.toMatchObject({ status: 403, code: 'EDGE_TOKEN_REVOKED' });
+    ).rejects.toMatchObject({ status: 401, code: 'EDGE_TOKEN_REVOKED' });
 
     // Inactive / wrong role membership -> 403
     harness.state.tokens.set(tokenHash, {

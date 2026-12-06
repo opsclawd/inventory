@@ -26,7 +26,7 @@ const EDGE_TOKEN_STATUS_BY_CODE: Readonly<
   EDGE_TOKEN_MISSING: 401,
   EDGE_TOKEN_INVALID: 401,
   EDGE_TOKEN_EXPIRED: 401,
-  EDGE_TOKEN_REVOKED: 403,
+  EDGE_TOKEN_REVOKED: 401,
   EDGE_TOKEN_MEMBERSHIP_INACTIVE: 403,
 };
 
@@ -82,6 +82,35 @@ export interface AuthenticateEdgeTokenDeps {
  */
 export function hashEdgeToken(rawToken: string): string {
   return createHash('sha256').update(rawToken, 'utf8').digest('hex');
+}
+
+export type EdgeTokenStatus = 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+
+/**
+ * Derives a non-secret display fingerprint (`fp_<12-hex>`) from a persisted SHA-256 tokenHash.
+ * Never exposes any prefix of `tokenHash` or `rawToken`.
+ */
+export function deriveEdgeTokenFingerprint(tokenHash: string): string {
+  const digest = createHash('sha256')
+    .update(`facility-edge-fp:${tokenHash.toLowerCase()}`, 'utf8')
+    .digest('hex');
+  return `fp_${digest.slice(0, 12)}`;
+}
+
+/**
+ * Computes lifecycle status of a FacilityEdgeToken at `now`.
+ */
+export function computeEdgeTokenStatus(
+  record: { readonly revokedAt: Date | null; readonly expiresAt: Date | null },
+  now: Date = new Date(),
+): EdgeTokenStatus {
+  if (record.revokedAt !== null) {
+    return 'REVOKED';
+  }
+  if (record.expiresAt !== null && record.expiresAt.getTime() <= now.getTime()) {
+    return 'EXPIRED';
+  }
+  return 'ACTIVE';
 }
 
 /**

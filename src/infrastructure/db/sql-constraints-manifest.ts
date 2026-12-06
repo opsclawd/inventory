@@ -106,6 +106,11 @@ export const EXPECTED_INCREMENTAL_SECURITY_DEFINER_HELPERS: readonly SecurityDef
       name: 'onboard_user_to_current_org',
       signatureArgs: 'p_user_id uuid, p_email text',
     },
+    {
+      schema: 'facility',
+      name: 'ensure_org_edge_gateway_service_user',
+      signatureArgs: 'p_service_user_id uuid',
+    },
   ];
 
 export const EXPECTED_TABLES: readonly TableSecuritySpec[] = [
@@ -756,6 +761,11 @@ export const EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS: readonly CheckConstraintSpe
       table: 'FacilityEdgeToken',
       name: 'facility_edge_token_integrity_check',
     },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      name: 'FacilityAlertIncident_ack_pairing_check',
+    },
   ];
 
 export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
@@ -799,7 +809,13 @@ export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
     ],
     allowedRuntimePrivs: ['SELECT', 'INSERT'],
     forbiddenRuntimePrivs: ['DELETE', 'TRUNCATE'],
-    allowedUpdateColumns: ['acknowledgedByUserId', 'resolvedAt', 'notes'],
+    allowedUpdateColumns: [
+      'acknowledgedByUserId',
+      'acknowledgedByMembershipId',
+      'acknowledgedAt',
+      'resolvedAt',
+      'notes',
+    ],
     forbiddenUpdateColumns: [
       'id',
       'organizationId',
@@ -824,7 +840,7 @@ export const EXPECTED_INCREMENTAL_TABLES: readonly TableSecuritySpec[] = [
     table: 'FacilityEdgeToken',
     requiredPolicies: [
       'tenant_select_facility_edge_token',
-      'tenant_insert_facility_edge_token_cfo',
+      'tenant_insert_facility_edge_token_admin',
       'tenant_update_facility_edge_token',
     ],
     allowedRuntimePrivs: ['SELECT', 'INSERT'],
@@ -898,6 +914,14 @@ export const EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS: readonly CompositeTenant
       targetSchema: 'shared',
       targetTable: 'OrganizationMembership',
       targetColumn: 'userId',
+    },
+    {
+      schema: 'facility',
+      table: 'FacilityAlertIncident',
+      column: 'acknowledgedByMembershipId',
+      targetSchema: 'shared',
+      targetTable: 'OrganizationMembership',
+      targetColumn: 'id',
     },
     {
       schema: 'facility',
@@ -2092,9 +2116,28 @@ export function validateIssue27MigrationSql(
     );
   }
 
+  // Baseline 0009 expectations (pre-0011) for validateIssue27MigrationSql(sql0009)
   const facilityTables = EXPECTED_INCREMENTAL_TABLES.filter(
     (t) => t.schema === 'facility',
-  );
+  ).map((t) => {
+    if (t.table === 'FacilityAlertIncident') {
+      return {
+        ...t,
+        allowedUpdateColumns: ['acknowledgedByUserId', 'resolvedAt', 'notes'],
+      };
+    }
+    if (t.table === 'FacilityEdgeToken') {
+      return {
+        ...t,
+        requiredPolicies: [
+          'tenant_select_facility_edge_token',
+          'tenant_insert_facility_edge_token_cfo',
+          'tenant_update_facility_edge_token',
+        ],
+      };
+    }
+    return t;
+  });
   for (const spec of facilityTables) {
     const tblRe = quoteTablePattern(spec.schema, spec.table);
     const fqName = `"${spec.schema}"."${spec.table}"`;
@@ -2259,9 +2302,10 @@ export function validateIssue27MigrationSql(
     );
   }
 
-  // Composite FKs
+  // Composite FKs (0009 baseline excludes 0011's acknowledgedByMembershipId FK)
   for (const fk of EXPECTED_INCREMENTAL_COMPOSITE_TENANT_FKS.filter(
-    (item) => item.schema === 'facility',
+    (item) =>
+      item.schema === 'facility' && item.column !== 'acknowledgedByMembershipId',
   )) {
     const childRe = quoteTablePattern(fk.schema, fk.table);
     const parentRe = quoteTablePattern(fk.targetSchema, fk.targetTable);
@@ -2277,9 +2321,11 @@ export function validateIssue27MigrationSql(
     }
   }
 
-  // CHECK constraints
+  // CHECK constraints (0009 baseline excludes 0011's FacilityAlertIncident_ack_pairing_check)
   for (const check of EXPECTED_INCREMENTAL_CHECK_CONSTRAINTS.filter(
-    (c) => c.schema === 'facility',
+    (c) =>
+      c.schema === 'facility' &&
+      c.name !== 'FacilityAlertIncident_ack_pairing_check',
   )) {
     const tblRe = quoteTablePattern(check.schema, check.table);
     if (
@@ -2524,6 +2570,192 @@ export function validateIssue39MigrationSql(
   if (!onboardRevoke || !onboardGrant) {
     errors.push(
       'Helper "shared"."onboard_user_to_current_org(...)" must REVOKE ALL FROM PUBLIC and GRANT EXECUTE TO erp_app_user.',
+    );
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
+/**
+ * Deterministically validates Issue #40 (migration 0011) DDL for:
+ * - FacilityAlertIncident acknowledgment columns (acknowledgedAt, acknowledgedByMembershipId),
+ *   composite intra-tenant FK, pairing CHECK constraint, and expanded erp_app_user column UPDATE grant
+ * - FacilityEdgeToken RLS policies allowing ARCHITECT_CFO and CANNABIS_QAP_COMPLIANCE
+ * - Hardened SECURITY DEFINER helper facility.ensure_org_edge_gateway_service_user
+ */
+export function validateIssue40MigrationSql(
+  rawSql: string,
+): MigrationManifestValidationResult {
+  const errors: string[] = [];
+
+  if (typeof rawSql !== 'string' || rawSql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: ['Issue 40 migration SQL is empty or missing.'],
+    };
+  }
+
+  const sql = stripSqlComments(rawSql);
+  if (sql.trim().length === 0) {
+    return {
+      ok: false,
+      errors: [
+        'Issue 40 migration SQL contains only comments and no executable DDL.',
+      ],
+    };
+  }
+
+  const statements = splitSqlStatements(sql);
+
+  if (/\bauth\s*\.\s*jwt\s*\(/i.test(sql)) {
+    errors.push(
+      'Forbidden auth.jwt() reference detected in Issue 40 migration.',
+    );
+  }
+
+  if (
+    !/rolsuper\s*=\s*true\s+OR\s+rolbypassrls\s*=\s*true/i.test(sql) ||
+    !/RAISE\s+EXCEPTION/i.test(sql)
+  ) {
+    errors.push(
+      'Missing migration-time BYPASSRLS/SUPERUSER owner assertion in Issue 40 migration.',
+    );
+  }
+
+  if (
+    /DISABLE\s+ROW\s+LEVEL\s+SECURITY|NO\s+FORCE\s+ROW\s+LEVEL\s+SECURITY/i.test(
+      sql,
+    ) ||
+    /\b(?:CREATE|ALTER)\s+ROLE\b[^;]*\bBYPASSRLS\b/i.test(sql)
+  ) {
+    errors.push(
+      'Issue 40 migration must never disable or weaken ROW LEVEL SECURITY.',
+    );
+  }
+
+  if (
+    /GRANT\s+(?:ALL|INSERT|DELETE|UPDATE\s*\([^)]*"mfaEnrolled")[^;]*ON\s+(?:TABLE\s+)?"?shared"?\."?User"?/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Issue 40 migration must never grant direct INSERT/DELETE/UPDATE on shared."User" to erp_app_user.',
+    );
+  }
+
+  // FacilityAlertIncident columns, composite FK, pairing CHECK, and column-level UPDATE grant
+  if (
+    !/"acknowledgedAt"\s+TIMESTAMP\(3\)/i.test(sql) ||
+    !/"acknowledgedByMembershipId"\s+UUID/i.test(sql)
+  ) {
+    errors.push(
+      'Issue 40 migration must add "acknowledgedAt" TIMESTAMP(3) and "acknowledgedByMembershipId" UUID to facility."FacilityAlertIncident".',
+    );
+  }
+
+  if (
+    !/FOREIGN\s+KEY\s*\(\s*"organizationId"\s*,\s*"acknowledgedByMembershipId"\s*\)\s*REFERENCES\s+"shared"\."OrganizationMembership"\s*\(\s*"organizationId"\s*,\s*"id"\s*\)/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Issue 40 migration must add composite intra-tenant FK ("organizationId", "acknowledgedByMembershipId") -> "shared"."OrganizationMembership"("organizationId", "id").',
+    );
+  }
+
+  if (
+    !/ADD\s+CONSTRAINT\s+"?FacilityAlertIncident_ack_pairing_check"?\s+CHECK\s*\(/i.test(
+      sql,
+    )
+  ) {
+    errors.push(
+      'Issue 40 migration must add CHECK constraint "FacilityAlertIncident_ack_pairing_check".',
+    );
+  }
+
+  const incidentUpdateGrant = statements.find(
+    (stmt) =>
+      /^GRANT\s+UPDATE\s*\(/i.test(stmt) &&
+      /\bON\s+(?:TABLE\s+)?"?facility"?\."?FacilityAlertIncident"?/i.test(
+        stmt,
+      ) &&
+      /\bTO\s+erp_app_user\b/i.test(stmt),
+  );
+  if (
+    !incidentUpdateGrant ||
+    !/"acknowledgedByMembershipId"/.test(incidentUpdateGrant) ||
+    !/"acknowledgedAt"/.test(incidentUpdateGrant)
+  ) {
+    errors.push(
+      'Issue 40 migration must grant column-restricted UPDATE including "acknowledgedByMembershipId" and "acknowledgedAt" on facility."FacilityAlertIncident" to erp_app_user.',
+    );
+  }
+
+  // FacilityEdgeToken RLS policies for ARCHITECT_CFO + CANNABIS_QAP_COMPLIANCE
+  for (const policyName of [
+    'tenant_select_facility_edge_token',
+    'tenant_insert_facility_edge_token_admin',
+    'tenant_update_facility_edge_token',
+  ]) {
+    const policyStmt = statements.find((stmt) =>
+      new RegExp(
+        `CREATE\\s+POLICY\\s+"?${escapeRegExp(policyName)}"?\\s+ON\\s+${quoteTablePattern('facility', 'FacilityEdgeToken')}`,
+        'i',
+      ).test(stmt),
+    );
+    if (
+      !policyStmt ||
+      !/ARCHITECT_CFO/.test(policyStmt) ||
+      !/CANNABIS_QAP_COMPLIANCE/.test(policyStmt) ||
+      !/"organizationId"\s*=\s*"shared"\."current_org_id"\(\)/i.test(policyStmt)
+    ) {
+      errors.push(
+        `Policy "${policyName}" on "facility"."FacilityEdgeToken" must scope to current_org_id() and allow ARCHITECT_CFO and CANNABIS_QAP_COMPLIANCE.`,
+      );
+    }
+  }
+
+  // SECURITY DEFINER helper ensure_org_edge_gateway_service_user
+  const ensureFn = extractFunctionBlock(
+    sql,
+    'facility',
+    'ensure_org_edge_gateway_service_user',
+  );
+  if (
+    !ensureFn ||
+    !/\bSECURITY\s+DEFINER\b/i.test(ensureFn) ||
+    !/SET\s+search_path\s*=\s*''/i.test(ensureFn) ||
+    !/"shared"\."current_org_id"\(\)/i.test(ensureFn) ||
+    !/"shared"\."current_user_id"\(\)/i.test(ensureFn) ||
+    !/ARCHITECT_CFO/.test(ensureFn) ||
+    !/CANNABIS_QAP_COMPLIANCE/.test(ensureFn)
+  ) {
+    errors.push(
+      'Missing or unhardened SECURITY DEFINER helper "facility"."ensure_org_edge_gateway_service_user".',
+    );
+  }
+
+  const ensureSig =
+    /"?facility"?\."?ensure_org_edge_gateway_service_user"?\s*\(\s*uuid\s*\)/i;
+  if (
+    !statements.some(
+      (stmt) =>
+        /^REVOKE\s+ALL\s+ON\s+FUNCTION\b/i.test(stmt) &&
+        /\bFROM\s+PUBLIC\b/i.test(stmt) &&
+        ensureSig.test(stmt),
+    ) ||
+    !statements.some(
+      (stmt) =>
+        /^GRANT\s+EXECUTE\s+ON\s+FUNCTION\b/i.test(stmt) &&
+        /\bTO\s+erp_app_user\b/i.test(stmt) &&
+        ensureSig.test(stmt),
+    )
+  ) {
+    errors.push(
+      'Helper "facility"."ensure_org_edge_gateway_service_user(uuid)" must REVOKE ALL FROM PUBLIC and GRANT EXECUTE TO erp_app_user.',
     );
   }
 

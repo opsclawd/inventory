@@ -28,6 +28,7 @@ import {
   validateIssue26MigrationSql,
   validateIssue27MigrationSql,
   validateIssue39MigrationSql,
+  validateIssue40MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -369,6 +370,35 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
           'GRANT EXECUTE ON FUNCTION "shared"."sync_user_mfa_enrolled"(boolean) TO erp_app_user;',
           '',
         ),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue40MigrationSql against 0011_facility_edge_token_admin_and_incident_ack/migration.sql and rejects weakened DDL', () => {
+    const sql0011 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0011_facility_edge_token_admin_and_incident_ack/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue40MigrationSql(sql0011);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue40MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue40MigrationSql(
+        sql0011.replace(/SET search_path = ''/g, 'SET search_path = public'),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue40MigrationSql(
+        sql0011.replace(/CANNABIS_QAP_COMPLIANCE/g, 'ARCHITECT_CFO'),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue40MigrationSql(
+        sql0011.replace('"acknowledgedByMembershipId",', ''),
       ).ok,
     ).toBe(false);
   });
