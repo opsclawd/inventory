@@ -162,6 +162,7 @@ export {
 } from './fiu-and-salvage-compliance';
 
 export {
+  CANADIAN_PROVINCE_TERRITORY_CODES,
   CANNABIS_DESTRUCTION_STREAMS,
   CANNABIS_RELEASE_PRODUCT_CLASSES,
   CRA_B300_EXTRACT_THC_RATE_CAD_MINOR_PER_MG,
@@ -195,6 +196,10 @@ export {
   assertProductEligibleForRelease,
   assertProductionRunFinalizable,
   assertProductionRunMutable,
+  assertWholesaleShipmentLotCompliance,
+  buildWholesaleShipmentCtlsEvents,
+  computeWholesaleOrderPreTaxRevenue,
+  computeWholesalePaymentTransition,
   createZeroCtlsBalances,
   evaluateCannabisDestruction,
   evaluateCanopyUtilization,
@@ -202,10 +207,12 @@ export {
   evaluateMotherPropagationEligibility,
   evaluateProductReleaseGates,
   evaluateProductionRunFinalization,
+  evaluateWholesaleOrderAllocation,
   extractCannabisPolicyThresholds,
   formatSqCmAsSqm,
   formatTenthGramsAsKg,
   mapLotStageToReleaseProductClass,
+  normalizeCanadianJurisdiction,
   projectCraB300MonthlyReturn,
   projectCtlsMonthlyReconciliation,
   validateProductionRunTransition,
@@ -260,6 +267,15 @@ export {
   type ProductionRunTransitionFacts,
   type ProductionRunTransitionResult,
   type QapSignOffInput,
+  type ClonePathogenWarning,
+  type EvaluatedWholesaleOrderAllocation,
+  type EvaluatedWholesaleOrderLine,
+  type WholesaleOrderAllocationInput,
+  type WholesaleOrderLineRequest,
+  type WholesaleOrderLotSnapshot,
+  type WholesaleOrderPreTaxRevenue,
+  type WholesalePaymentTransitionResult,
+  type WholesaleShipmentCtlsEventSpec,
 } from './cannabis';
 
 export {

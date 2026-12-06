@@ -170,6 +170,9 @@ model Organization {
   facilityAlertIncidents      FacilityAlertIncident[]
   facilityTelemetryRollups    FacilityTelemetryRollup[]
   facilityEdgeTokens          FacilityEdgeToken[]
+  cannabisWholesaleOrders     CannabisWholesaleOrder[]
+  cannabisWholesaleOrderLines CannabisWholesaleOrderLine[]
+  cannabisWholesalePayments   CannabisWholesalePayment[]
 
   @@schema("shared")
 }
@@ -213,6 +216,9 @@ model User {
   recordedCanonicalEvents     CanonicalInventoryEvent[] @relation("CanonicalEventRecordedByUser")
   recordedLabCoas             LabCoaRecord[]            @relation("LabCoaRecordedByUser")
   qapReleasedLots             CannabisLot[]             @relation("QapReleasedLots")
+  shippedWholesaleOrders      CannabisWholesaleOrder[]  @relation("WholesaleOrderShippedByUser")
+  createdWholesaleOrders      CannabisWholesaleOrder[]  @relation("WholesaleOrderCreatedByUser")
+  recordedWholesalePayments   CannabisWholesalePayment[] @relation("WholesalePaymentRecordedByUser")
 
   @@schema("shared")
 }
@@ -1231,6 +1237,7 @@ enum CanonicalCannabisEventType {
   PACKAGING_STAMPED
   QA_SAMPLE_DRAW
   INVENTORY_ADJUSTMENT
+  B2B_WHOLESALE_TRANSFER
 
   @@schema("cannabis")
 }
@@ -1302,6 +1309,7 @@ model CannabisLot {
   custodyHistory           CustodyEvent[]
   expenses                 Expense[]
   facilityTelemetryRollups FacilityTelemetryRollup[]
+  wholesaleOrderLines      CannabisWholesaleOrderLine[]
 
   @@unique([organizationId, id])
   @@index([organizationId, lotStage])
@@ -1433,6 +1441,8 @@ model CanonicalInventoryEvent {
   productionRun             ProductionRun?             @relation(fields: [organizationId, productionRunId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
   destructionLogId          String?                    @db.Uuid
   destructionLog            CannabisDestructionLog?    @relation(fields: [organizationId, destructionLogId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  wholesaleOrderId          String?                    @db.Uuid
+  wholesaleOrder            CannabisWholesaleOrder?    @relation(fields: [organizationId, wholesaleOrderId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
   eventType                 CanonicalCannabisEventType
   ctlsReportingCategory     String                     // Canonical CTLS monthly bucket (e.g., "VEGETATIVE_PLANTS", "FRESH_CANNABIS", "DRIED_CANNABIS", "PURE_INTERMEDIATES", "EXTRACTS_INHALED")
   netMassTenthGrams         BigInt                     // Signed delta in 0.1g (0.0001 kg) units
@@ -1452,6 +1462,7 @@ model CanonicalInventoryEvent {
   @@unique([organizationId, id])
   @@index([organizationId, occurredAt])
   @@index([organizationId, ctlsReportingCategory, occurredAt])
+  @@index([organizationId, wholesaleOrderId])
   @@index([cannabisLotId, occurredAt])
   @@schema("cannabis")
 }
@@ -1672,4 +1683,132 @@ model FacilityEdgeToken {
   @@index([organizationId, siteLocationId])
   @@index([organizationId, serviceUserId])
   @@schema("facility")
+}
+
+// ============================================================================
+// Issue #41 (Issue 22): Bulk B2B Wholesale Orders (Flower & Clones)
+// ============================================================================
+
+enum CannabisWholesaleOrderStatus {
+  DRAFT
+  INVOICED
+  PARTIAL
+  PAID
+  VOIDED
+
+  @@schema("cannabis")
+}
+
+enum CannabisWholesaleLineItemKind {
+  BULK_FLOWER
+  CLONE
+
+  @@schema("cannabis")
+}
+
+enum CannabisWholesalePaymentMethod {
+  EFT_WIRE
+  INTERAC_ETRANSFER
+  CHEQUE
+  BANK_DRAFT
+  OTHER
+
+  @@schema("cannabis")
+}
+
+// Explicitly excise-free Year 1 bulk unpackaged B2B flower & clone wholesale order header
+model CannabisWholesaleOrder {
+  id                     String                       @id @default(uuid()) @db.Uuid
+  organizationId         String                       @db.Uuid
+  organization           Organization                 @relation(fields: [organizationId], references: [id])
+  orderNumber            String                       // e.g., "B2B-BROCK-2026-0001"
+  status                 CannabisWholesaleOrderStatus @default(DRAFT)
+  buyerName              String
+  buyerLicenseNumber     String
+  buyerJurisdiction      String                       // 2-letter Canadian province/territory code for CRA place-of-supply GST/HST
+  buyerAddress           String?
+  buyerContactEmail      String?
+  invoicedAt             DateTime?
+  shippedAt              DateTime?                    // Physical dispatch / Health Canada CTLS transfer timestamp
+  shippedByUserId        String?                      @db.Uuid
+  shippedByUser          User?                        @relation("WholesaleOrderShippedByUser", fields: [shippedByUserId], references: [id])
+  deliveredToPurchaserAt DateTime?                    // Buyer receipt timestamp
+  voidedAt               DateTime?
+  voidReason             String?
+  subtotalCents          BigInt                       // Net pre-tax wholesale subtotal in integer CAD cents
+  appliedTaxJurisdiction String                       // Policy-resolved CRA destination province/territory
+  appliedTaxRateBps      Int                          // Policy-resolved GST/HST rate in basis points (e.g., 1300 = 13.00%)
+  taxCents               BigInt                       // CRA destination GST/HST in integer CAD cents (excise-free != HST-free)
+  totalCents             BigInt                       // subtotalCents + taxCents
+  amountPaidCents        BigInt                       @default(0)
+  manifestPdfStorageKey  String?                      // Private R2 evidence key ({organizationId}/evidence/{uuid})
+  manifestPdfSha256Hash  String?
+  manifestGeneratedAt    DateTime?
+  notes                  String?
+  createdByUserId        String                       @db.Uuid
+  createdByUser          User                         @relation("WholesaleOrderCreatedByUser", fields: [createdByUserId], references: [id])
+  version                Int                          @default(1)
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+
+  lines                  CannabisWholesaleOrderLine[]
+  payments               CannabisWholesalePayment[]
+  canonicalEvents        CanonicalInventoryEvent[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, orderNumber])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, shippedAt])
+  @@schema("cannabis")
+}
+
+// Append-only B2B wholesale order line items with exact mass/unit deduction snapshots
+model CannabisWholesaleOrderLine {
+  id                             String                        @id @default(uuid()) @db.Uuid
+  organizationId                 String                        @db.Uuid
+  organization                   Organization                  @relation(fields: [organizationId], references: [id])
+  wholesaleOrderId               String                        @db.Uuid
+  wholesaleOrder                 CannabisWholesaleOrder        @relation(fields: [organizationId, wholesaleOrderId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  cannabisLotId                  String                        @db.Uuid
+  cannabisLot                    CannabisLot                   @relation(fields: [organizationId, cannabisLotId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  lineItemKind                   CannabisWholesaleLineItemKind
+  quantityTenthGrams             BigInt                        @default(0)
+  quantityDiscreteUnits          Int                           @default(0)
+  deductedFlowerMassTenthGrams   BigInt                        @default(0)
+  deductedNonFlowerMassTenthGrams BigInt                       @default(0)
+  unitPriceCents                 BigInt                        // Integer cents/gram (BULK_FLOWER) or cents/clone (CLONE)
+  lineSubtotalCents              BigInt
+  lotBarcodeSnapshot             String
+  strainNameSnapshot             String
+  pathogenStatusSnapshot         CannabisPathogenStatus
+  pathogenWarningAcknowledged    Boolean                       @default(false)
+  createdAt                      DateTime                      @default(now())
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, wholesaleOrderId, cannabisLotId])
+  @@index([organizationId, wholesaleOrderId])
+  @@index([organizationId, cannabisLotId])
+  @@schema("cannabis")
+}
+
+// Append-only A/R payment ledger for B2B wholesale orders
+model CannabisWholesalePayment {
+  id               String                         @id @default(uuid()) @db.Uuid
+  organizationId   String                         @db.Uuid
+  organization     Organization                   @relation(fields: [organizationId], references: [id])
+  wholesaleOrderId String                         @db.Uuid
+  wholesaleOrder   CannabisWholesaleOrder         @relation(fields: [organizationId, wholesaleOrderId], references: [organizationId, id], onDelete: Restrict, onUpdate: Cascade)
+  amountCents      BigInt
+  paymentMethod    CannabisWholesalePaymentMethod
+  referenceNumber  String
+  receivedAt       DateTime
+  recordedByUserId String                         @db.Uuid
+  recordedByUser   User                           @relation("WholesalePaymentRecordedByUser", fields: [recordedByUserId], references: [id])
+  idempotencyKey   String                         @unique
+  notes            String?
+  createdAt        DateTime                       @default(now())
+
+  @@unique([organizationId, id])
+  @@index([organizationId, wholesaleOrderId, receivedAt])
+  @@schema("cannabis")
 }

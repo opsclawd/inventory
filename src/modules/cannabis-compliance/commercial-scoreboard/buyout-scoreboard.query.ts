@@ -1,6 +1,10 @@
 import type { ExpenseCategory, PrismaClient } from '@prisma/client';
 import { JsonPolicyConfigAdapter } from '@/core/config/policy-loader';
-import { divideBigIntHalfUp } from '@/core/domain';
+import {
+  bigIntToSafeNumber,
+  computeWholesaleOrderPreTaxRevenue,
+  divideBigIntHalfUp,
+} from '@/core/domain';
 import type { PricingAndCompliancePolicy } from '@/core/ports';
 import { deriveCommonInputRoomCode } from '@/modules/cannabis-compliance/production-and-destruction/production-and-destruction.contracts';
 import {
@@ -13,6 +17,7 @@ import {
 } from './lot-spec-sheet.generator';
 import {
   assertScoreboardReadCapability,
+  type ActualB2bRevenueSummary,
   type BuyoutScoreboardSnapshot,
   type BuyoutUnderwritingSummary,
   CANONICAL_ROOM_SET,
@@ -33,6 +38,7 @@ import {
   type ScoreboardProductionRunRecord,
   type ScoreboardRepository,
   type ScoreboardRepositoryData,
+  type ScoreboardWholesaleOrderRecord,
   type WholesaleLotSpecSummary,
 } from './scoreboard.contracts';
 import {
@@ -1462,6 +1468,105 @@ export function computeBuyoutScoreboardSnapshot(params: {
     gate2Recommendation = 'NO_GO';
   }
 
+  // 7b. Actual B2B Wholesale Revenue Rollup (Net Pre-Tax, Excl. HST, DRAFT & VOIDED)
+  const wholesaleOrders: readonly ScoreboardWholesaleOrderRecord[] =
+    params.data.wholesaleOrders ?? [];
+  let activeOrderCount = 0;
+  let preCutoffOrderCount = 0;
+  let postCutoffOrderCount = 0;
+  let billedPreTaxTotal = 0n;
+  let settledPreTaxTotal = 0n;
+  let outstandingPreTaxTotal = 0n;
+  let billedTaxTotal = 0n;
+  let preCutoffBilledPreTax = 0n;
+  let preCutoffSettledPreTax = 0n;
+  let postCutoffBilledPreTax = 0n;
+  let postCutoffSettledPreTax = 0n;
+  let flowerBilledPreTax = 0n;
+  let cloneBilledPreTax = 0n;
+
+  for (const order of wholesaleOrders) {
+    if (order.status === 'DRAFT' || order.status === 'VOIDED') {
+      continue;
+    }
+    const rev = computeWholesaleOrderPreTaxRevenue(order);
+    activeOrderCount += 1;
+    billedPreTaxTotal += rev.billedPreTaxCents;
+    settledPreTaxTotal += rev.settledPreTaxCents;
+    outstandingPreTaxTotal += rev.outstandingPreTaxCents;
+    billedTaxTotal += rev.billedTaxCents;
+
+    const attributionDate =
+      order.deliveredToPurchaserAt ??
+      order.shippedAt ??
+      order.invoicedAt ??
+      order.createdAt;
+    if (attributionDate.getTime() < cutoffEndExclusiveMs) {
+      preCutoffOrderCount += 1;
+      preCutoffBilledPreTax += rev.billedPreTaxCents;
+      preCutoffSettledPreTax += rev.settledPreTaxCents;
+    } else {
+      postCutoffOrderCount += 1;
+      postCutoffBilledPreTax += rev.billedPreTaxCents;
+      postCutoffSettledPreTax += rev.settledPreTaxCents;
+    }
+
+    for (const line of order.lines) {
+      if (line.lineItemKind === 'BULK_FLOWER') {
+        flowerBilledPreTax += line.lineSubtotalCents;
+      } else {
+        cloneBilledPreTax += line.lineSubtotalCents;
+      }
+    }
+  }
+
+  const actualB2bRevenue: ActualB2bRevenueSummary = {
+    revenueRecognitionBasis: 'NET_PRE_TAX_EXCLUDING_HST',
+    orderCount: activeOrderCount,
+    preCutoffOrderCount,
+    postCutoffOrderCount,
+    billedPreTaxCadMinor: bigIntToSafeNumber(
+      billedPreTaxTotal,
+      'billedPreTaxCadMinor',
+    ),
+    settledPreTaxCadMinor: bigIntToSafeNumber(
+      settledPreTaxTotal,
+      'settledPreTaxCadMinor',
+    ),
+    outstandingPreTaxCadMinor: bigIntToSafeNumber(
+      outstandingPreTaxTotal,
+      'outstandingPreTaxCadMinor',
+    ),
+    billedTaxExcludedCadMinor: bigIntToSafeNumber(
+      billedTaxTotal,
+      'billedTaxExcludedCadMinor',
+    ),
+    preCutoffBilledPreTaxCadMinor: bigIntToSafeNumber(
+      preCutoffBilledPreTax,
+      'preCutoffBilledPreTaxCadMinor',
+    ),
+    preCutoffSettledPreTaxCadMinor: bigIntToSafeNumber(
+      preCutoffSettledPreTax,
+      'preCutoffSettledPreTaxCadMinor',
+    ),
+    postCutoffBilledPreTaxCadMinor: bigIntToSafeNumber(
+      postCutoffBilledPreTax,
+      'postCutoffBilledPreTaxCadMinor',
+    ),
+    postCutoffSettledPreTaxCadMinor: bigIntToSafeNumber(
+      postCutoffSettledPreTax,
+      'postCutoffSettledPreTaxCadMinor',
+    ),
+    flowerBilledPreTaxCadMinor: bigIntToSafeNumber(
+      flowerBilledPreTax,
+      'flowerBilledPreTaxCadMinor',
+    ),
+    cloneBilledPreTaxCadMinor: bigIntToSafeNumber(
+      cloneBilledPreTax,
+      'cloneBilledPreTaxCadMinor',
+    ),
+  };
+
   const buyoutUnderwriting: BuyoutUnderwritingSummary = {
     revenueBasis: 'POLICY_WHOLESALE_BENCHMARK',
     assumedWholesalePricePerGramCadMinor,
@@ -1481,6 +1586,13 @@ export function computeBuyoutScoreboardSnapshot(params: {
       projectedRemainingPreCutoffDryFlowerTenthGrams,
     ),
     projectedTotalPreCutoffOperatingEbitdaCadMinor,
+    actualBilledPreTaxRevenueCadMinor: actualB2bRevenue.billedPreTaxCadMinor,
+    actualSettledPreTaxRevenueCadMinor: actualB2bRevenue.settledPreTaxCadMinor,
+    actualOutstandingPreTaxArCadMinor:
+      actualB2bRevenue.outstandingPreTaxCadMinor,
+    actualSettledOperatingEbitdaCadMinor:
+      actualB2bRevenue.preCutoffSettledPreTaxCadMinor -
+      costLedger.eligibleOpexCadMinor,
     gate2Recommendation,
     gate2Criteria,
   };
@@ -1589,6 +1701,7 @@ export function computeBuyoutScoreboardSnapshot(params: {
       moistureDeltaFromTargetBps: portfolioQuality.moistureDeltaFromTargetBps,
     },
     costLedger,
+    actualB2bRevenue,
     buyoutUnderwriting,
     eligibleCycles: eligibleCycleRows,
     postCutoffCycles: postCutoffCycleRows,

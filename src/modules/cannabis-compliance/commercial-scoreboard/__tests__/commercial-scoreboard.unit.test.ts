@@ -1614,4 +1614,129 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       expect(doc.numPages).toBe(1);
     });
   });
+
+  describe('Issue #41 Actual B2B Wholesale Revenue Rollup', () => {
+    it('rolls up net pre-tax billed & pro-rata settled revenue excluding HST, DRAFT, and VOIDED orders', async () => {
+      const policy = await new JsonPolicyConfigAdapter({
+        readOrganizationPolicy: async (organizationId) => ({
+          organizationId,
+          slug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          policyConfigJson: null,
+        }),
+      }).getPolicyForOrg(ORG_ID);
+      const snapshot = computeBuyoutScoreboardSnapshot({
+        accessMode: 'FULL',
+        policy,
+        data: {
+          organization: makeOrg(),
+          lots: [],
+          productionRuns: [],
+          canonicalEvents: [],
+          labCoaRecords: [],
+          expenses: [],
+          wholesaleOrders: [
+            {
+              id: 'ord-draft',
+              orderNumber: 'B2B-BROCK-2026-0001',
+              status: 'DRAFT',
+              subtotalCents: 50_000n,
+              taxCents: 6_500n,
+              totalCents: 56_500n,
+              amountPaidCents: 0n,
+              invoicedAt: null,
+              shippedAt: null,
+              deliveredToPurchaserAt: null,
+              createdAt: new Date('2026-06-05T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'BULK_FLOWER',
+                  quantityTenthGrams: 1000n,
+                  quantityDiscreteUnits: 0,
+                  lineSubtotalCents: 50_000n,
+                },
+              ],
+            },
+            {
+              id: 'ord-void',
+              orderNumber: 'B2B-BROCK-2026-0002',
+              status: 'VOIDED',
+              subtotalCents: 40_000n,
+              taxCents: 5_200n,
+              totalCents: 45_200n,
+              amountPaidCents: 0n,
+              invoicedAt: new Date('2026-06-06T12:00:00Z'),
+              shippedAt: null,
+              deliveredToPurchaserAt: null,
+              createdAt: new Date('2026-06-06T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'CLONE',
+                  quantityTenthGrams: 0n,
+                  quantityDiscreteUnits: 20,
+                  lineSubtotalCents: 40_000n,
+                },
+              ],
+            },
+            {
+              id: 'ord-partial-pre',
+              orderNumber: 'B2B-BROCK-2026-0003',
+              status: 'PARTIAL',
+              subtotalCents: 100_000n, // $1,000.00 pre-tax
+              taxCents: 13_000n, // $130.00 HST (excluded)
+              totalCents: 113_000n,
+              amountPaidCents: 56_500n, // 50% settled -> $500.00 pre-tax
+              invoicedAt: new Date('2026-06-10T12:00:00Z'),
+              shippedAt: new Date('2026-06-11T12:00:00Z'),
+              deliveredToPurchaserAt: new Date('2026-06-12T12:00:00Z'),
+              createdAt: new Date('2026-06-10T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'BULK_FLOWER',
+                  quantityTenthGrams: 4000n,
+                  quantityDiscreteUnits: 0,
+                  lineSubtotalCents: 100_000n,
+                },
+              ],
+            },
+            {
+              id: 'ord-paid-pre',
+              orderNumber: 'B2B-BROCK-2026-0004',
+              status: 'PAID',
+              subtotalCents: 30_000n, // $300.00 pre-tax clones
+              taxCents: 1_500n, // 5% AB GST (excluded)
+              totalCents: 31_500n,
+              amountPaidCents: 31_500n,
+              invoicedAt: new Date('2026-06-13T12:00:00Z'),
+              shippedAt: new Date('2026-06-14T12:00:00Z'),
+              deliveredToPurchaserAt: null,
+              createdAt: new Date('2026-06-13T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'CLONE',
+                  quantityTenthGrams: 0n,
+                  quantityDiscreteUnits: 20,
+                  lineSubtotalCents: 30_000n,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      expect(snapshot.actualB2bRevenue.orderCount).toBe(2);
+      expect(snapshot.actualB2bRevenue.billedPreTaxCadMinor).toBe(130_000);
+      expect(snapshot.actualB2bRevenue.settledPreTaxCadMinor).toBe(80_000);
+      expect(snapshot.actualB2bRevenue.outstandingPreTaxCadMinor).toBe(50_000);
+      expect(snapshot.actualB2bRevenue.billedTaxExcludedCadMinor).toBe(14_500);
+      expect(snapshot.actualB2bRevenue.flowerBilledPreTaxCadMinor).toBe(100_000);
+      expect(snapshot.actualB2bRevenue.cloneBilledPreTaxCadMinor).toBe(30_000);
+      expect(snapshot.buyoutUnderwriting.actualBilledPreTaxRevenueCadMinor).toBe(
+        130_000,
+      );
+      expect(
+        snapshot.buyoutUnderwriting.actualSettledPreTaxRevenueCadMinor,
+      ).toBe(80_000);
+    });
+  });
 });

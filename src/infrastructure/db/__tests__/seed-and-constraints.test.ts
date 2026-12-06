@@ -29,6 +29,7 @@ import {
   validateIssue27MigrationSql,
   validateIssue39MigrationSql,
   validateIssue40MigrationSql,
+  validateIssue41MigrationSql,
   validateMigrationSql,
 } from '@/infrastructure/db/sql-constraints-manifest';
 import {
@@ -399,6 +400,36 @@ describe('Phase 1A SQL migration manifest validation (offline)', () => {
     expect(
       validateIssue40MigrationSql(
         sql0011.replace('"acknowledgedByMembershipId",', ''),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('passes validateIssue41MigrationSql against 0012_cannabis_b2b_wholesale_orders/migration.sql and rejects weakened DDL', () => {
+    const sql0012 = readFileSync(
+      path.resolve(
+        process.cwd(),
+        'prisma/migrations/0012_cannabis_b2b_wholesale_orders/migration.sql',
+      ),
+      'utf8',
+    );
+    const result = validateIssue41MigrationSql(sql0012);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(validateIssue41MigrationSql('').ok).toBe(false);
+    expect(
+      validateIssue41MigrationSql(
+        sql0012.replace(
+          /FORCE ROW LEVEL SECURITY/g,
+          'NO FORCE ROW LEVEL SECURITY',
+        ),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateIssue41MigrationSql(
+        sql0012.replace(
+          'edge_gateway_deny_all_cannabis_wholesale_order',
+          'other_policy',
+        ),
       ).ok,
     ).toBe(false);
   });
