@@ -1417,27 +1417,33 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       });
       const specService = new LotSpecSheetService({ repository: fakeRepo });
 
-      // 1. Valid QAP read on /api/cannabis/scoreboard
+      // 1. Valid ARCHITECT_CFO read on /api/cannabis/scoreboard (QAP is denied buyout financials)
+      const cfoSession = makeSession({ role: UserRole.ARCHITECT_CFO });
       const qapSession = makeSession({ role: UserRole.CANNABIS_QAP_COMPLIANCE });
       const okRes = await handleCannabisScoreboardGet(
         new Request('http://localhost/api/cannabis/scoreboard?cutoffDate=2027-10-31'),
-        { resolveSession: async () => qapSession, service: queryService },
+        { resolveSession: async () => cfoSession, service: queryService },
       );
       expect(okRes.status).toBe(200);
       expect(okRes.headers.get('cache-control')).toBe(
         'private, no-store, max-age=0',
       );
+      const qapDeniedScoreboardRes = await handleCannabisScoreboardGet(
+        new Request('http://localhost/api/cannabis/scoreboard?cutoffDate=2027-10-31'),
+        { resolveSession: async () => qapSession, service: queryService },
+      );
+      expect(qapDeniedScoreboardRes.status).toBe(403);
 
       // 2. Invalid date & unknown param -> 400
       const badDateRes = await handleCannabisScoreboardGet(
         new Request('http://localhost/api/cannabis/scoreboard?cutoffDate=2027-02-30'),
-        { resolveSession: async () => qapSession, service: queryService },
+        { resolveSession: async () => cfoSession, service: queryService },
       );
       expect(badDateRes.status).toBe(400);
 
       const unknownParamRes = await handleCannabisScoreboardGet(
         new Request('http://localhost/api/cannabis/scoreboard?foo=bar'),
-        { resolveSession: async () => qapSession, service: queryService },
+        { resolveSession: async () => cfoSession, service: queryService },
       );
       expect(unknownParamRes.status).toBe(400);
 
@@ -1463,7 +1469,7 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       );
       expect(techRes.status).toBe(403);
 
-      // 4. Spec sheet PDF download returns application/pdf + inline Content-Disposition
+      // 4. Spec sheet PDF download returns application/pdf + inline Content-Disposition for QAP/CFO
       const pdfRes = await handleCannabisLotSpecSheetGet(
         new Request(`http://localhost/api/cannabis/lots/${lotId}/spec-sheet`),
         lotId,
@@ -1476,19 +1482,18 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       );
       expect(pdfRes.headers.get('x-spec-sheet-status')).toBe('RELEASED');
 
-      // 5. HUNTER_MECHANIC with active cannabis membership can read released spec sheet,
-      //    but is denied ?draft=true (403 CAPABILITY_FORBIDDEN)
+      // 5. HUNTER_MECHANIC is denied cannabis spec sheet & scoreboard routes (403 CAPABILITY_FORBIDDEN)
       const hunterSession = makeSession({
         userId: HUNTER_USER_ID,
         role: UserRole.HUNTER_MECHANIC,
         aal: 'aal1',
       });
-      const hunterOk = await handleCannabisLotSpecSheetGet(
+      const hunterDenied = await handleCannabisLotSpecSheetGet(
         new Request(`http://localhost/api/cannabis/lots/${lotId}/spec-sheet`),
         lotId,
         { resolveSession: async () => hunterSession, service: specService },
       );
-      expect(hunterOk.status).toBe(200);
+      expect(hunterDenied.status).toBe(403);
 
       const hunterDraftDenied = await handleCannabisLotSpecSheetGet(
         new Request(

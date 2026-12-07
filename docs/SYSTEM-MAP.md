@@ -121,20 +121,20 @@ E-->9
 | `/api/auth/logout` | POST | `PUBLIC` | Public | No |
 | `/api/auth/mfa/sync` | POST | `AAL1` | Authenticated org member | Bootstrap (`withAuthBootstrapTransaction`) |
 | `/api/cannabis/compliance/coa` | GET, POST, PATCH | `GET: AAL1; POST: AAL1; PATCH: AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
-| `/api/cannabis/compliance/ctls` | GET, POST | `GET: AAL1; POST: AAL2` | **GET:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC; **POST:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
-| `/api/cannabis/destruction` | GET, POST | `GET: AAL1 / AAL2; POST: AAL2` | **GET:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH; **POST:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/cannabis/compliance/ctls` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/cannabis/destruction` | GET, POST | `GET: AAL1 / AAL2; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
 | `/api/cannabis/lots/[lotId]/spec-sheet` | GET | `AAL1` | Authenticated org member | Yes (`withTenantTransaction`) |
 | `/api/cannabis/orders/[orderId]/manifest` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/cannabis/orders/[orderId]/payments` | POST | `AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/cannabis/orders/[orderId]` | GET, PATCH | `GET: AAL1; PATCH: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/cannabis/orders` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
-| `/api/cannabis/production` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/propagation` | GET, POST, PATCH | `GET: AAL1; POST: AAL1; PATCH: AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/scoreboard` | GET | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC | Yes (`withTenantTransaction`) |
+| `/api/cannabis/production` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/cannabis/propagation` | GET, POST, PATCH | `GET: AAL1; POST: AAL1; PATCH: AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/cannabis/scoreboard` | GET | `AAL1` | ARCHITECT_CFO | Yes (`withTenantTransaction`) |
 | `/api/edge/alerts` | POST | `EDGE_GATEWAY` | EDGE_GATEWAY | Yes (`withTenantTransaction`) |
 | `/api/edge/rollups` | POST | `EDGE_GATEWAY` | EDGE_GATEWAY | Yes (`withTenantTransaction`) |
-| `/api/facility/alert-incidents/[incidentId]/acknowledge` | POST | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/facility/alert-incidents` | GET | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/facility/alert-incidents/[incidentId]/acknowledge` | POST | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/facility/alert-incidents` | GET | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
 | `/api/facility/edge-tokens/[tokenId]/revoke` | POST | `AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/facility/edge-tokens/[tokenId]/rotate` | POST | `AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/facility/edge-tokens` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |

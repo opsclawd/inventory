@@ -923,7 +923,9 @@ describe('Issue #4: Multi-Tenant Auth Context, 7-Role RBAC & Organization Worksp
 
       expect(() =>
         assertCapability(hunterCannabisSession, 'FR-CAN-03:witness'),
-      ).not.toThrow();
+      ).toThrowError(
+        expect.objectContaining({ status: 403, code: 'CAPABILITY_FORBIDDEN' }),
+      );
       expect(() =>
         assertCapability(hunterCannabisSession, 'FR-CAN-03:execute'),
       ).toThrowError(

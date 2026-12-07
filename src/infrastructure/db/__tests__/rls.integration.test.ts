@@ -3154,8 +3154,30 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
     const scoreboardService = new BuyoutScoreboardQueryService({
       repository: createPrismaScoreboardRepository({ prisma: runtimePrisma }),
     });
+    const cfoScoreboardSession = createAuthSessionContext({
+      userId: PHASE1A_SEED_IDS.users.architectCfo,
+      activeOrganizationId: PHASE1A_SEED_IDS.orgs.ORG_CANNABIS_NURSERY_PROC,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      role: UserRole.ARCHITECT_CFO,
+      aal: 'aal2',
+      mfaEnrolled: true,
+      activeMemberships: [
+        {
+          membershipId: PHASE1A_SEED_IDS.memberships.cfoCannabis,
+          organizationId: PHASE1A_SEED_IDS.orgs.ORG_CANNABIS_NURSERY_PROC,
+          organizationName: 'Brockville Cannabis Nursery',
+          organizationSlug: 'brockville-cannabis-nursery',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.ARCHITECT_CFO,
+          isDefaultWorkspace: false,
+        },
+      ],
+    });
+    await expect(
+      scoreboardService.getScoreboardSnapshot(qapSession),
+    ).rejects.toMatchObject({ code: 'CAPABILITY_FORBIDDEN', status: 403 });
     const scoreboard = await scoreboardService.getScoreboardSnapshot(
-      qapSession,
+      cfoScoreboardSession,
     );
     expect(scoreboard.actualB2bRevenue.billedPreTaxCadMinor).toBeGreaterThanOrEqual(
       50_000,

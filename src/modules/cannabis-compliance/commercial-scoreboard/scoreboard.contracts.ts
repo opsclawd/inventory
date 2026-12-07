@@ -71,11 +71,7 @@ export class CommercialScoreboardError extends Error {
 export function assertScoreboardReadCapability(
   session: AuthSessionContext,
 ): 'FULL' | 'SUMMARY_ONLY' {
-  if (session.role === 'HUNTER_MECHANIC') {
-    assertCapability(session, 'FR-CAN-04:read-summary');
-    return 'SUMMARY_ONLY';
-  }
-  assertCapability(session, 'FR-CAN-04:read');
+  assertCapability(session, 'CANNABIS-SCOREBOARD:read');
   return 'FULL';
 }
 

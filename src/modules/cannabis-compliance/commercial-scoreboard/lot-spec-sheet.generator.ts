@@ -1140,12 +1140,7 @@ export class LotSpecSheetService {
       readonly allowDraft?: boolean;
     },
   ): Promise<GeneratedLotSpecSheet> {
-    const accessMode = assertScoreboardReadCapability(session);
-    if (params.allowDraft === true) {
-      if (accessMode !== 'FULL') {
-        assertCapability(session, 'FR-CAN-04:read');
-      }
-    }
+    assertCapability(session, 'FR-CAN-04:read');
 
     if (!isValidUuid(params.lotId)) {
       throw new CommercialScoreboardError(

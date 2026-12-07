@@ -81,7 +81,8 @@ export type RequirementId =
   | FunctionalRequirementId
   | 'AUTH-MEMBERSHIP'
   | 'FACILITY-EDGE'
-  | 'CANNABIS-B2B';
+  | 'CANNABIS-B2B'
+  | 'CANNABIS-SCOREBOARD';
 
 export type CapabilityRestrictionScope =
   | 'NONE'
@@ -248,7 +249,9 @@ export type CapabilityId =
   // CANNABIS-B2B: Bulk B2B wholesale orders (flower & clones) & A/R settlement
   | 'CANNABIS-B2B:read'
   | 'CANNABIS-B2B:manage'
-  | 'CANNABIS-B2B:record-payment';
+  | 'CANNABIS-B2B:record-payment'
+  // CANNABIS-SCOREBOARD: CFO-only $600k buyout underwriting & corporate OpEx/CapEx scoreboard
+  | 'CANNABIS-SCOREBOARD:read';
 
 export type CapabilityInput = CapabilityId | FunctionalRequirementId;
 
@@ -1284,6 +1287,14 @@ export const CAPABILITY_METADATA: Readonly<
     requiresAal2: true,
     restrictionScope: 'NONE',
   },
+  'CANNABIS-SCOREBOARD:read': {
+    id: 'CANNABIS-SCOREBOARD:read',
+    requirementId: 'CANNABIS-SCOREBOARD',
+    action: 'read',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
 };
 
 export const BASE_FR_PRIMARY_CAPABILITY: Readonly<
@@ -1421,6 +1432,7 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'CANNABIS-B2B:read',
     'CANNABIS-B2B:manage',
     'CANNABIS-B2B:record-payment',
+    'CANNABIS-SCOREBOARD:read',
   ]),
 
   [UserRole.HUNTER_MECHANIC]: freezeSet([
@@ -1443,14 +1455,6 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-VLT-01:read-status',
     'FR-VLT-02:create-broker',
     'FR-VLT-04:read-own-leads',
-    // Cannabis grants apply strictly if holding an explicit CANNABIS_NURSERY_AND_PROCESSING membership
-    'FR-CAN-01:create',
-    'FR-CAN-01:relocate',
-    'FR-CAN-02:execute-run',
-    'FR-CAN-03:witness',
-    'FR-CAN-04:read-summary',
-    'FACILITY-EDGE:incidents-read',
-    'FACILITY-EDGE:incidents-acknowledge',
   ]),
 
   [UserRole.ONTARIO_STRIPPER]: freezeSet([
