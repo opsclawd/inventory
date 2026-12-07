@@ -29,6 +29,15 @@ import type {
 
 const resolveAuthMock = vi.hoisted(() => vi.fn());
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    refresh: vi.fn(),
+    replace: vi.fn(),
+    push: vi.fn(),
+  }),
+  redirect: vi.fn(),
+}));
+
 vi.mock('@/modules/shared-ops/auth', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('@/modules/shared-ops/auth')>();
@@ -450,7 +459,10 @@ describe('Issue #25 (FR-CAN-04) — Gloved-Friendly /cannabis/compliance UI', ()
           { status: 422, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('view=presign')) {
+      if (
+        url.includes('view=presign') ||
+        url.startsWith('/api/storage/presign-download')
+      ) {
         return new Response(
           JSON.stringify({
             lotId: overview.lots[2]!.id,

@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import sharp from 'sharp';
 import { JsonPolicyConfigAdapter } from '@/core/config/policy-loader';
 import type { PricingAndCompliancePolicy } from '@/core/ports';
 import {
@@ -34,7 +35,7 @@ export const SPEC_SHEET_PAGE_HEIGHT_PT = 792 as const;
 const LOWERCASE_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CANONICAL_PUBLIC_MEDIA_PATH_RE =
-  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/;
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(?:media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp|lot-photos\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 
 const HELVETICA_CHAR_WIDTHS: Readonly<Record<number, number>> = {
@@ -344,7 +345,8 @@ export function validatePublicMacroPhotoUrls(
 
     if (
       relativePath.includes('evidence/') ||
-      relativePath.startsWith('evidence')
+      relativePath.startsWith('evidence') ||
+      /^[0-9a-f-]{36}\/(?:coa|pcp|destruction|expenses)\//.test(relativePath)
     ) {
       throw new CommercialScoreboardError(
         'INVALID_PUBLIC_MEDIA_URL',
@@ -356,7 +358,7 @@ export function validatePublicMacroPhotoUrls(
     if (!match) {
       throw new CommercialScoreboardError(
         'INVALID_PUBLIC_MEDIA_URL',
-        `Macro photo URL must follow canonical https://<origin>/{organizationId}/media/{uuid}.webp format: "${rawUrl}".`,
+        `Macro photo URL must follow canonical https://<origin>/{organizationId}/(media/{uuid}.webp|lot-photos/{lotId}/{uuid}) format: "${rawUrl}".`,
       );
     }
     const urlOrgId = match[1]!;
@@ -1071,6 +1073,40 @@ export function generateWholesaleLotSpecSheet(
   };
 }
 
+export type LotSpecSheetPhotoLoader = (params: {
+  readonly session: AuthSessionContext;
+  readonly organizationId: string;
+  readonly url: string;
+  readonly storageKey: string;
+}) => Promise<Uint8Array | null>;
+
+/**
+ * Normalizes any supported image bytes (JPEG/PNG/WebP) into a baseline RGB JPEG
+ * thumbnail suitable for PDF `/Filter /DCTDecode` XObject embedding, stripping EXIF.
+ */
+export async function convertPhotoBytesToBaselineJpeg(
+  rawBytes: Uint8Array,
+): Promise<Uint8Array | null> {
+  if (!(rawBytes instanceof Uint8Array) || rawBytes.byteLength === 0) {
+    return null;
+  }
+  try {
+    const jpegBuffer = await sharp(rawBytes)
+      .rotate()
+      .resize({
+        width: 600,
+        height: 375,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 82, progressive: false })
+      .toBuffer();
+    return new Uint8Array(jpegBuffer);
+  } catch {
+    return null;
+  }
+}
+
 export interface LotSpecSheetServiceDeps {
   readonly repository: ScoreboardRepository;
   readonly getPolicyForOrg?: (
@@ -1078,6 +1114,7 @@ export interface LotSpecSheetServiceDeps {
     orgPolicyJson: unknown,
   ) => Promise<PricingAndCompliancePolicy>;
   readonly publicMediaOrigin?: string;
+  readonly photoLoader?: LotSpecSheetPhotoLoader;
 }
 
 export class LotSpecSheetService {
@@ -1087,11 +1124,13 @@ export class LotSpecSheetService {
     orgPolicyJson: unknown,
   ) => Promise<PricingAndCompliancePolicy>;
   private readonly publicMediaOrigin?: string;
+  private readonly photoLoader?: LotSpecSheetPhotoLoader;
 
   public constructor(deps: LotSpecSheetServiceDeps) {
     this.repository = deps.repository;
     this.customGetPolicyForOrg = deps.getPolicyForOrg;
     this.publicMediaOrigin = deps.publicMediaOrigin;
+    this.photoLoader = deps.photoLoader;
   }
 
   public async generateForLot(
@@ -1101,12 +1140,7 @@ export class LotSpecSheetService {
       readonly allowDraft?: boolean;
     },
   ): Promise<GeneratedLotSpecSheet> {
-    const accessMode = assertScoreboardReadCapability(session);
-    if (params.allowDraft === true) {
-      if (accessMode !== 'FULL') {
-        assertCapability(session, 'FR-CAN-04:read');
-      }
-    }
+    assertCapability(session, 'FR-CAN-04:read');
 
     if (!isValidUuid(params.lotId)) {
       throw new CommercialScoreboardError(
@@ -1146,6 +1180,36 @@ export class LotSpecSheetService {
 
     const scoreboardPolicy = resolveCommercialScoreboardPolicy(policy);
 
+    let jpegImages:
+      | { readonly url: string; readonly bytes: Uint8Array }[]
+      | undefined;
+    if (this.photoLoader && source.lot.macroPhotoUrls.length > 0) {
+      const validatedUrls = validatePublicMacroPhotoUrls(
+        source.lot.macroPhotoUrls,
+        source.organization.id,
+        { publicMediaOrigin: this.publicMediaOrigin },
+      );
+      const loadedJpegs: { readonly url: string; readonly bytes: Uint8Array }[] = [];
+      for (const url of validatedUrls.slice(0, 2)) {
+        const storageKey = new URL(url).pathname.slice(1);
+        const rawBytes = await this.photoLoader({
+          session,
+          organizationId: source.organization.id,
+          url,
+          storageKey,
+        });
+        if (rawBytes) {
+          const jpegBytes = await convertPhotoBytesToBaselineJpeg(rawBytes);
+          if (jpegBytes) {
+            loadedJpegs.push({ url, bytes: jpegBytes });
+          }
+        }
+      }
+      if (loadedJpegs.length > 0) {
+        jpegImages = loadedJpegs;
+      }
+    }
+
     return generateWholesaleLotSpecSheet(
       {
         organizationId: source.organization.id,
@@ -1183,6 +1247,7 @@ export class LotSpecSheetService {
       {
         allowDraftWatermark: params.allowDraft === true,
         publicMediaOrigin: this.publicMediaOrigin,
+        ...(jpegImages ? { jpegImages } : {}),
       },
     );
   }

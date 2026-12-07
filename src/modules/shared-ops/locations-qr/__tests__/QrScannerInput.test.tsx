@@ -60,12 +60,41 @@ function createFakeStream() {
 }
 
 describe('Issue #6: QrScannerInput (Simulated Fallback, Camera Lifecycle & NFR-ACC-01)', () => {
+  const originalIsSecureContextDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    'isSecureContext',
+  );
+  const originalMediaDevicesDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    'mediaDevices',
+  );
+
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
+    if (originalIsSecureContextDescriptor) {
+      Object.defineProperty(
+        window,
+        'isSecureContext',
+        originalIsSecureContextDescriptor,
+      );
+    } else {
+      delete (window as unknown as { isSecureContext?: boolean })
+        .isSecureContext;
+    }
+    if (originalMediaDevicesDescriptor) {
+      Object.defineProperty(
+        navigator,
+        'mediaDevices',
+        originalMediaDevicesDescriptor,
+      );
+    } else {
+      delete (navigator as unknown as { mediaDevices?: MediaDevices })
+        .mediaDevices;
+    }
   });
 
   it('always renders deterministic fallback controls, handles click and Enter once, and rejects blank input', async () => {
@@ -272,5 +301,127 @@ describe('Issue #6: QrScannerInput (Simulated Fallback, Camera Lifecycle & NFR-A
     expect(submit.style.outline).toContain('3px solid');
 
     expect(status.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('detects non-secure context (window.isSecureContext === false), explains HTTPS is required, and keeps manual barcode entry functional', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, 'isSecureContext', {
+      configurable: true,
+      value: false,
+    });
+
+    const getUserMedia = vi.fn();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    const loadZxingBrowser = vi.fn();
+    const onScan = vi.fn();
+
+    render(
+      <QrScannerInput
+        onScan={onScan}
+        enableFeedbackCues={false}
+        loadZxingBrowser={
+          loadZxingBrowser as unknown as () => Promise<
+            typeof import('@zxing/browser')
+          >
+        }
+      />,
+    );
+
+    const notice = screen.getByTestId('qr-insecure-context-notice');
+    expect(notice.textContent).toContain('HTTPS is required');
+
+    await user.click(screen.getByTestId('camera-toggle-button'));
+
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(loadZxingBrowser).not.toHaveBeenCalled();
+    const status = screen.getByTestId('qr-scanner-status');
+    expect(status.getAttribute('data-status-tone')).toBe('ERROR');
+    expect(status.textContent).toContain('HTTPS is required');
+
+    await user.type(screen.getByTestId('simulated-barcode-input'), 'PRT-991002');
+    await user.click(screen.getByTestId('simulated-barcode-submit'));
+    expect(onScan).toHaveBeenCalledWith({
+      code: 'PRT-991002',
+      source: 'MANUAL_SIMULATED',
+    });
+  });
+
+  it('handles missing navigator.mediaDevices and NotAllowedError/SecurityError while keeping manual barcode entry functional', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, 'isSecureContext', {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: undefined,
+    });
+
+    const onScan = vi.fn();
+    const { unmount } = render(
+      <QrScannerInput onScan={onScan} enableFeedbackCues={false} />,
+    );
+
+    expect(
+      screen.queryByTestId('qr-insecure-context-notice'),
+    ).toBeNull();
+
+    await user.click(screen.getByTestId('camera-toggle-button'));
+    expect(
+      screen.getByTestId('qr-scanner-status').getAttribute('data-status-tone'),
+    ).toBe('ERROR');
+    expect(screen.getByTestId('qr-scanner-status').textContent).toContain(
+      'HTTPS',
+    );
+
+    unmount();
+
+    const notAllowedErr = new Error('Permission denied by user');
+    notAllowedErr.name = 'NotAllowedError';
+    const securityErr = new Error('Only secure origins are allowed');
+    securityErr.name = 'SecurityError';
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(notAllowedErr)
+      .mockRejectedValueOnce(securityErr);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    const loadZxingBrowser = vi.fn(async () => ({
+      BrowserMultiFormatReader: class {},
+    })) as unknown as () => Promise<typeof import('@zxing/browser')>;
+
+    render(
+      <QrScannerInput
+        onScan={onScan}
+        enableFeedbackCues={false}
+        loadZxingBrowser={loadZxingBrowser}
+      />,
+    );
+
+    await user.click(screen.getByTestId('camera-toggle-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('qr-scanner-status').textContent).toContain(
+        'Camera permission was denied',
+      );
+    });
+
+    await user.click(screen.getByTestId('camera-toggle-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('qr-scanner-status').textContent).toContain(
+        'secure HTTPS connection is required',
+      );
+    });
+
+    await user.type(screen.getByTestId('simulated-barcode-input'), 'PRT-991003');
+    await user.click(screen.getByTestId('simulated-barcode-submit'));
+    expect(onScan).toHaveBeenCalledWith({
+      code: 'PRT-991003',
+      source: 'MANUAL_SIMULATED',
+    });
   });
 });

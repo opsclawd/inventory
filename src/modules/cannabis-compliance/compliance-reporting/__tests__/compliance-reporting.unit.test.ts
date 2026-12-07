@@ -1772,13 +1772,10 @@ describe('Issue #25 (FR-CAN-04) — CTLS, CRA B300, Private R2 CoA & QAP Release
       }),
     ).rejects.toMatchObject({ code: 'MFA_AAL2_REQUIRED', status: 403 });
 
-    // 3. HUNTER_MECHANIC gets redacted summary only on CTLS preview, denied CoA overview
-    const hunterSummary = await h.service.getMonthlyPreview(hunter, {
-      reportingPeriod: '2026-10',
-    });
-    expect(hunterSummary.accessMode).toBe('SUMMARY_ONLY');
-    expect(hunterSummary.healthCanadaLicenseNumber).toBeNull();
-    expect(hunterSummary.liveLotBalances).toBeNull();
+    // 3. HUNTER_MECHANIC is denied all cannabis compliance routes (CTLS preview and CoA overview)
+    await expect(
+      h.service.getMonthlyPreview(hunter, { reportingPeriod: '2026-10' }),
+    ).rejects.toMatchObject({ code: 'CAPABILITY_FORBIDDEN', status: 403 });
 
     await expect(
       h.useCase.getComplianceLotsOverview(hunter),

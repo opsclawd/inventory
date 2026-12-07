@@ -593,13 +593,16 @@ describe('generated Prisma exports and multi-schema metadata', () => {
     >().toEqualTypeOf<string | null>();
 
     const models = Prisma.dmmf.datamodel.models;
-    expect(models).toHaveLength(34);
+    expect(models).toHaveLength(37);
     expect(models.some((m) => m.name === 'LabCoaRecord')).toBe(true);
     expect(models.some((m) => m.name === 'FacilityDevice')).toBe(true);
     expect(models.some((m) => m.name === 'FacilityAlertRule')).toBe(true);
     expect(models.some((m) => m.name === 'FacilityAlertIncident')).toBe(true);
     expect(models.some((m) => m.name === 'FacilityTelemetryRollup')).toBe(true);
     expect(models.some((m) => m.name === 'FacilityEdgeToken')).toBe(true);
+    expect(models.some((m) => m.name === 'CannabisWholesaleOrder')).toBe(true);
+    expect(models.some((m) => m.name === 'CannabisWholesaleOrderLine')).toBe(true);
+    expect(models.some((m) => m.name === 'CannabisWholesalePayment')).toBe(true);
 
     const membership = models.find((m) => m.name === 'OrganizationMembership')!;
     const isActiveField = membership.fields.find((f) => f.name === 'isActive')!;

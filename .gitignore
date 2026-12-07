@@ -9,3 +9,4 @@ dist/
 tsconfig.tsbuildinfo
 validate/
 follow-up-review-retry-*-prompt.md
+review-pack/

@@ -12,11 +12,17 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run",
     "test:db:rls": "VITEST_INCLUDE_RLS=1 vitest run src/infrastructure/db/__tests__/rls.integration.test.ts",
+    "test:db-rls": "VITEST_INCLUDE_RLS=1 vitest run src/infrastructure/db/__tests__/rls.integration.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "verify:no-stubs": "node scripts/verify-no-stubs.mjs"
+    "verify:no-stubs": "node scripts/verify-no-stubs.mjs",
+    "review:screenshots": "node scripts/review-screenshots.mjs",
+    "review:system-map": "node scripts/generate-system-map.mjs",
+    "review:matrix": "node scripts/generate-invariant-matrix.mjs",
+    "review:pack": "pnpm review:system-map && pnpm review:matrix && pnpm review:screenshots"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -44,8 +50,10 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@zxing/library": "^0.23.0",
+    "dependency-cruiser": "^18.9.0",
     "jsdom": "^31.0.1",
     "pdfjs-dist": "^6.5.438",
+    "playwright": "^1.65.2",
     "prisma": "6.19.3",
     "tsx": "4.23.15",
     "typescript": "^5.8.0",

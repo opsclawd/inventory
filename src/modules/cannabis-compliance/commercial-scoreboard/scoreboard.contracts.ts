@@ -71,11 +71,7 @@ export class CommercialScoreboardError extends Error {
 export function assertScoreboardReadCapability(
   session: AuthSessionContext,
 ): 'FULL' | 'SUMMARY_ONLY' {
-  if (session.role === 'HUNTER_MECHANIC') {
-    assertCapability(session, 'FR-CAN-04:read-summary');
-    return 'SUMMARY_ONLY';
-  }
-  assertCapability(session, 'FR-CAN-04:read');
+  assertCapability(session, 'CANNABIS-SCOREBOARD:read');
   return 'FULL';
 }
 
@@ -329,6 +325,28 @@ export interface ScoreboardExpenseRecord {
   readonly incurredAt: Date;
 }
 
+export interface ScoreboardWholesaleOrderLineRecord {
+  readonly lineItemKind: 'BULK_FLOWER' | 'CLONE';
+  readonly quantityTenthGrams: bigint;
+  readonly quantityDiscreteUnits: number;
+  readonly lineSubtotalCents: bigint;
+}
+
+export interface ScoreboardWholesaleOrderRecord {
+  readonly id: string;
+  readonly orderNumber: string;
+  readonly status: 'DRAFT' | 'INVOICED' | 'PARTIAL' | 'PAID' | 'VOIDED';
+  readonly subtotalCents: bigint;
+  readonly taxCents: bigint;
+  readonly totalCents: bigint;
+  readonly amountPaidCents: bigint;
+  readonly invoicedAt: Date | null;
+  readonly shippedAt: Date | null;
+  readonly deliveredToPurchaserAt: Date | null;
+  readonly createdAt: Date;
+  readonly lines: readonly ScoreboardWholesaleOrderLineRecord[];
+}
+
 export interface ScoreboardRepositoryData {
   readonly organization: ScoreboardOrganizationRecord;
   readonly lots: readonly ScoreboardLotRecord[];
@@ -336,6 +354,7 @@ export interface ScoreboardRepositoryData {
   readonly canonicalEvents: readonly ScoreboardCanonicalEventRecord[];
   readonly labCoaRecords: readonly ScoreboardLabCoaRecord[];
   readonly expenses: readonly ScoreboardExpenseRecord[];
+  readonly wholesaleOrders?: readonly ScoreboardWholesaleOrderRecord[];
 }
 
 export interface ScoreboardTx {
@@ -492,8 +511,29 @@ export interface BuyoutUnderwritingSummary {
   readonly projectedRemainingPreCutoffDryFlowerTenthGrams: string;
   readonly projectedRemainingPreCutoffDryFlowerKg: string;
   readonly projectedTotalPreCutoffOperatingEbitdaCadMinor: number;
+  readonly actualBilledPreTaxRevenueCadMinor: number;
+  readonly actualSettledPreTaxRevenueCadMinor: number;
+  readonly actualOutstandingPreTaxArCadMinor: number;
+  readonly actualSettledOperatingEbitdaCadMinor: number;
   readonly gate2Recommendation: Gate2Recommendation;
   readonly gate2Criteria: readonly Gate2CriterionEvaluation[];
+}
+
+export interface ActualB2bRevenueSummary {
+  readonly revenueRecognitionBasis: 'NET_PRE_TAX_EXCLUDING_HST';
+  readonly orderCount: number;
+  readonly preCutoffOrderCount: number;
+  readonly postCutoffOrderCount: number;
+  readonly billedPreTaxCadMinor: number;
+  readonly settledPreTaxCadMinor: number;
+  readonly outstandingPreTaxCadMinor: number;
+  readonly billedTaxExcludedCadMinor: number;
+  readonly preCutoffBilledPreTaxCadMinor: number;
+  readonly preCutoffSettledPreTaxCadMinor: number;
+  readonly postCutoffBilledPreTaxCadMinor: number;
+  readonly postCutoffSettledPreTaxCadMinor: number;
+  readonly flowerBilledPreTaxCadMinor: number;
+  readonly cloneBilledPreTaxCadMinor: number;
 }
 
 export interface WholesaleLotSpecSummary {
@@ -558,6 +598,7 @@ export interface BuyoutScoreboardSnapshot {
     readonly moistureDeltaFromTargetBps: number | null;
   };
   readonly costLedger: CostLedgerSummary;
+  readonly actualB2bRevenue: ActualB2bRevenueSummary;
   readonly buyoutUnderwriting: BuyoutUnderwritingSummary;
   readonly eligibleCycles: readonly HarvestCycleAttributionRow[];
   readonly postCutoffCycles: readonly HarvestCycleAttributionRow[];

@@ -40,6 +40,8 @@ export interface FacilityAlertIncidentView {
   readonly triggeredAt: Date;
   readonly peakValueMilli: number;
   readonly acknowledgedByUserId: string | null;
+  readonly acknowledgedAt: Date | null;
+  readonly acknowledgedByMembershipId: string | null;
   readonly resolvedAt: Date | null;
   readonly notes: string | null;
   readonly createdAt: Date;

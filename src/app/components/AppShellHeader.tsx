@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { UserRole } from '@prisma/client';
 import type { AuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
 import { OrganizationWorkspaceSwitcher } from './OrganizationWorkspaceSwitcher';
 
@@ -31,10 +32,13 @@ export function AppShellHeader({
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '12px',
-        padding: '12px 20px',
+        padding: '12px 16px',
         backgroundColor: '#0F172A',
         color: '#FFFFFF',
         borderBottom: '3px solid #334155',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
+        overflowX: 'hidden',
       }}
     >
       <div
@@ -43,6 +47,8 @@ export function AppShellHeader({
           flexWrap: 'wrap',
           alignItems: 'center',
           gap: '12px',
+          minWidth: 0,
+          maxWidth: '100%',
         }}
       >
         <Link
@@ -71,6 +77,56 @@ export function AppShellHeader({
         {session && session.activeMemberships.length > 1 ? (
           <OrganizationWorkspaceSwitcher session={session} />
         ) : null}
+
+        {session ? (
+          <Link
+            href="/settings/security"
+            data-testid="app-shell-security-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '56px',
+              minWidth: '56px',
+              padding: '0 16px',
+              backgroundColor: '#1E293B',
+              color: '#FFFFFF',
+              border: '2px solid #64748B',
+              borderRadius: '8px',
+              fontSize: '15px',
+              fontWeight: 800,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Security &amp; MFA
+          </Link>
+        ) : null}
+
+        {session && session.role === UserRole.ARCHITECT_CFO ? (
+          <Link
+            href="/admin/users"
+            data-testid="app-shell-admin-users-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '56px',
+              minWidth: '56px',
+              padding: '0 16px',
+              backgroundColor: '#1E293B',
+              color: '#FFFFFF',
+              border: '2px solid #64748B',
+              borderRadius: '8px',
+              fontSize: '15px',
+              fontWeight: 800,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            User &amp; Role Admin
+          </Link>
+        ) : null}
       </div>
 
       <div
@@ -79,6 +135,8 @@ export function AppShellHeader({
           flexWrap: 'wrap',
           alignItems: 'center',
           gap: '12px',
+          minWidth: 0,
+          maxWidth: '100%',
         }}
       >
         {session ? (
@@ -89,13 +147,16 @@ export function AppShellHeader({
                 display: 'inline-flex',
                 alignItems: 'center',
                 minHeight: '56px',
-                padding: '0 14px',
+                maxWidth: '100%',
+                padding: '6px 14px',
                 backgroundColor: '#1E293B',
                 color: '#F8FAFC',
                 border: '1px solid #475569',
                 borderRadius: '8px',
                 fontSize: '14px',
                 fontWeight: 700,
+                overflowWrap: 'anywhere',
+                boxSizing: 'border-box',
               }}
             >
               <span>

@@ -137,7 +137,8 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
       const mA1 = randomUUID();
       const mA2 = randomUUID();
       const mB1 = randomUUID();
-      createdMembershipIds.push(mA1, mA2, mB1);
+      const mB2 = randomUUID();
+      createdMembershipIds.push(mA1, mA2, mB1, mB2);
 
       await ownerPrisma.organizationMembership.createMany({
         data: [
@@ -160,6 +161,13 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             organizationId: orgBId,
             userId: qapUserId,
             role: UserRole.CANNABIS_QAP_COMPLIANCE,
+            isActive: true,
+          },
+          {
+            id: mB2,
+            organizationId: orgBId,
+            userId: cfoUserId,
+            role: UserRole.ARCHITECT_CFO,
             isActive: true,
           },
         ],
@@ -518,15 +526,23 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
       });
 
       const sessionA = makeCannabisSession({
+        userId: cfoUserId,
+        organizationId: orgAId,
+        role: UserRole.ARCHITECT_CFO,
+      });
+      const sessionB = makeCannabisSession({
+        userId: cfoUserId,
+        organizationId: orgBId,
+        role: UserRole.ARCHITECT_CFO,
+      });
+      const qapSessionA = makeCannabisSession({
         userId: qapUserId,
         organizationId: orgAId,
         role: UserRole.CANNABIS_QAP_COMPLIANCE,
       });
-      const sessionB = makeCannabisSession({
-        userId: qapUserId,
-        organizationId: orgBId,
-        role: UserRole.CANNABIS_QAP_COMPLIANCE,
-      });
+      await expect(
+        queryService.getScoreboardSnapshot(qapSessionA),
+      ).rejects.toMatchObject({ code: 'CAPABILITY_FORBIDDEN', status: 403 });
 
       const snapshotA = await queryService.getScoreboardSnapshot(sessionA);
       const card124 = snapshotA.primaryRooms.find(
@@ -576,7 +592,7 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
 
       // Live OrganizationMembership.isActive = false revocation enforcement
       await ownerPrisma.organizationMembership.updateMany({
-        where: { organizationId: orgAId, userId: qapUserId },
+        where: { organizationId: orgAId, userId: { in: [cfoUserId, qapUserId] } },
         data: { isActive: false },
       });
 

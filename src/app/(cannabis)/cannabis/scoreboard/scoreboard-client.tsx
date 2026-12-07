@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { UserRole } from '@prisma/client';
+import { R2PresignedUploader } from '@/app/components/R2PresignedUploader';
 import type {
   BuyoutScoreboardSnapshot,
   Gate2Recommendation,
@@ -566,6 +567,75 @@ export function ScoreboardClient(
 
             <div
               style={{
+                padding: '12px',
+                backgroundColor: '#F0FDF4',
+                borderRadius: '8px',
+                border: '1px solid #86EFAC',
+                display: 'grid',
+                gap: '10px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#14532D' }}>
+                  Actual B2B Wholesale Revenue Loop (Net Pre-Tax, Excl. HST)
+                </div>
+                <a
+                  href="/cannabis/orders"
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    color: '#14532D',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  Open B2B Wholesale Orders &rarr;
+                </a>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+                  gap: '10px',
+                }}
+              >
+                <div style={{ padding: '10px', backgroundColor: '#FFFFFF', borderRadius: '6px', border: '1px solid #BBF7D0' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                    Actual Billed Pre-Tax ({snapshot.actualB2bRevenue.orderCount} orders)
+                  </div>
+                  <div data-testid="kpi-actual-b2b-billed" style={{ fontSize: '18px', fontWeight: 900, color: '#14532D' }}>
+                    {formatCadMinor(snapshot.actualB2bRevenue.billedPreTaxCadMinor)}
+                  </div>
+                </div>
+                <div style={{ padding: '10px', backgroundColor: '#FFFFFF', borderRadius: '6px', border: '1px solid #BBF7D0' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                    Actual Settled Cash (Pro-Rata Pre-Tax)
+                  </div>
+                  <div data-testid="kpi-actual-b2b-settled" style={{ fontSize: '18px', fontWeight: 900, color: '#14532D' }}>
+                    {formatCadMinor(snapshot.actualB2bRevenue.settledPreTaxCadMinor)}
+                  </div>
+                </div>
+                <div style={{ padding: '10px', backgroundColor: '#FFFFFF', borderRadius: '6px', border: '1px solid #BBF7D0' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                    Outstanding Pre-Tax A/R
+                  </div>
+                  <div data-testid="kpi-actual-b2b-outstanding" style={{ fontSize: '18px', fontWeight: 900, color: '#0F172A' }}>
+                    {formatCadMinor(snapshot.actualB2bRevenue.outstandingPreTaxCadMinor)}
+                  </div>
+                </div>
+                <div style={{ padding: '10px', backgroundColor: '#FFFFFF', borderRadius: '6px', border: '1px solid #BBF7D0' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                    Flower vs. Clone Split (Pre-Tax)
+                  </div>
+                  <div style={{ fontSize: '13px', fontWeight: 800, color: '#0F172A' }}>
+                    {formatCadMinor(snapshot.actualB2bRevenue.flowerBilledPreTaxCadMinor)} /{' '}
+                    {formatCadMinor(snapshot.actualB2bRevenue.cloneBilledPreTaxCadMinor)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
                 gap: '10px',
@@ -845,7 +915,19 @@ export function ScoreboardClient(
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        {!isSummaryOnly && (
+                          <R2PresignedUploader
+                            domain="lot-photos"
+                            entityId={lot.lotId}
+                            label="Add Lot Macro Photo"
+                            testId={`lot-photo-uploader-${lot.lotBarcode}`}
+                            onUploadComplete={() => {
+                              void loadScoreboard(cutoffInput.trim());
+                            }}
+                            onUploadError={(msg) => setErrorMsg(msg)}
+                          />
+                        )}
                         {isReady ? (
                           <a
                             href={`/api/cannabis/lots/${encodeURIComponent(lot.lotId)}/spec-sheet`}

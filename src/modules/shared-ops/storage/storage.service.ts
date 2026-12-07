@@ -1,13 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import {
-  DEFAULT_PRESIGNED_URL_TTL_SECONDS,
+  ALLOWED_LOT_PHOTO_MIME_TYPES,
+  ALLOWED_PRESIGNED_UPLOAD_MIME_TYPES,
+  type ConfirmPresignedUploadInput,
+  type ConfirmPresignedUploadResult,
+  type CreatePresignedUploadUrlInput,
+  type CreatePresignedUploadUrlResult,
   type CreatePrivateEvidencePresignedUrlInput,
+  DEFAULT_PRESIGNED_UPLOAD_TTL_SECONDS,
+  DEFAULT_PRESIGNED_URL_TTL_SECONDS,
+  type GetPublicMediaBytesInput,
   type IStoragePort,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_PDF_UPLOAD_BYTES,
   MAX_PRESIGNED_URL_TTL_SECONDS,
   MIN_PRESIGNED_URL_TTL_SECONDS,
   type StorageAuditContext,
+  type StorageBucketClassification,
   StorageError,
+  type StorageUploadDomain,
   type UploadPrivateEvidenceInput,
   type UploadPrivateEvidenceResult,
   type UploadPublicPartMediaInput,
@@ -38,12 +50,18 @@ const LOWERCASE_UUID_SEGMENT =
   '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 const PUBLIC_MEDIA_KEY_REGEX = new RegExp(
-  `^${LOWERCASE_UUID_SEGMENT}\\/media\\/${LOWERCASE_UUID_SEGMENT}\\.webp$`,
+  `^${LOWERCASE_UUID_SEGMENT}\\/(?:media\\/${LOWERCASE_UUID_SEGMENT}\\.webp|lot-photos\\/${LOWERCASE_UUID_SEGMENT}\\/${LOWERCASE_UUID_SEGMENT})$`,
 );
 
 const PRIVATE_EVIDENCE_KEY_REGEX = new RegExp(
-  `^${LOWERCASE_UUID_SEGMENT}\\/evidence\\/${LOWERCASE_UUID_SEGMENT}$`,
+  `^${LOWERCASE_UUID_SEGMENT}\\/(?:evidence\\/${LOWERCASE_UUID_SEGMENT}|(?:coa|pcp|destruction|expenses)\\/${LOWERCASE_UUID_SEGMENT}\\/${LOWERCASE_UUID_SEGMENT})$`,
 );
+
+const SCOPED_STORAGE_KEY_REGEX = new RegExp(
+  `^(${LOWERCASE_UUID_SEGMENT})\\/(coa|pcp|lot-photos|destruction|expenses)\\/(${LOWERCASE_UUID_SEGMENT})\\/(${LOWERCASE_UUID_SEGMENT})$`,
+);
+
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
 
 const VALID_MIME_TYPE_REGEX =
   /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*(?:\s*;\s*[a-z0-9!#$&^_.+-]+=(?:[a-z0-9!#$&^_.+-]+|"[^"\r\n\0]*"))*$/i;
@@ -68,6 +86,25 @@ export interface CreatePrivatePresignedGetParams {
   readonly issuedAt: Date;
 }
 
+export interface CreatePresignedPutParams {
+  readonly bucketClassification: StorageBucketClassification;
+  readonly key: string;
+  readonly contentType: string;
+  readonly contentLength: number;
+  readonly ttlSeconds: number;
+  readonly issuedAt: Date;
+}
+
+export interface HeadObjectMetadataParams {
+  readonly bucketClassification: StorageBucketClassification;
+  readonly key: string;
+}
+
+export interface HeadObjectMetadataResult {
+  readonly contentLength: number;
+  readonly contentType: string | null;
+}
+
 /**
  * Internal provider seam implemented by InMemoryStorageAdapter and R2StorageAdapter.
  * Never exposed as an unaudited public application port.
@@ -80,6 +117,12 @@ export interface StorageBackend {
   createPrivatePresignedGetUrl(
     params: CreatePrivatePresignedGetParams,
   ): Promise<string>;
+  createPresignedPutUrl(params: CreatePresignedPutParams): Promise<string>;
+  headObjectMetadata(
+    params: HeadObjectMetadataParams,
+  ): Promise<HeadObjectMetadataResult | null>;
+  getPrivateEvidenceBytes(key: string): Promise<Uint8Array | null>;
+  getPublicMediaBytes(key: string): Promise<Uint8Array | null>;
 }
 
 export interface StorageAuditEventInput {
@@ -170,9 +213,101 @@ function assertValidTenantStorageKey(
   return key;
 }
 
+export interface ParsedScopedStorageKey {
+  readonly organizationId: string;
+  readonly domain: StorageUploadDomain;
+  readonly entityId: string;
+  readonly objectUuid: string;
+}
+
 /**
- * Strictly validates canonical `{organizationId}/media/{uuid}.webp` syntax and
- * optional active organization prefix equality without normalization or decoding.
+ * Parses a canonical 4-segment scoped storage key (`{orgId}/{domain}/{entityId}/{uuid}`).
+ * Returns `null` for legacy 3-segment keys or invalid paths.
+ */
+export function parseScopedStorageKey(
+  storageKey: string,
+): ParsedScopedStorageKey | null {
+  const match = SCOPED_STORAGE_KEY_REGEX.exec(storageKey);
+  if (!match) {
+    return null;
+  }
+  return {
+    organizationId: match[1]!,
+    domain: match[2]! as StorageUploadDomain,
+    entityId: match[3]!,
+    objectUuid: match[4]!,
+  };
+}
+
+export function isStorageUploadDomain(
+  value: unknown,
+): value is StorageUploadDomain {
+  return (
+    value === 'coa' ||
+    value === 'pcp' ||
+    value === 'lot-photos' ||
+    value === 'destruction' ||
+    value === 'expenses'
+  );
+}
+
+/**
+ * Enforces strict MIME allowlist and explicit file size caps (10 MiB PDF / 5 MiB images).
+ */
+export function validateUploadMimeAndSize(
+  domain: StorageUploadDomain,
+  contentType: unknown,
+  contentLength: unknown,
+): { readonly contentType: string; readonly contentLength: number } {
+  if (typeof contentType !== 'string') {
+    throw new StorageError(
+      'STORAGE_INVALID_INPUT',
+      'contentType must be an allowlisted MIME type.',
+    );
+  }
+  const normalizedMime = contentType.trim().toLowerCase();
+  const allowedMimes: readonly string[] =
+    domain === 'lot-photos'
+      ? ALLOWED_LOT_PHOTO_MIME_TYPES
+      : ALLOWED_PRESIGNED_UPLOAD_MIME_TYPES;
+
+  if (!allowedMimes.includes(normalizedMime)) {
+    throw new StorageError(
+      'STORAGE_INVALID_INPUT',
+      `Unsupported MIME type '${normalizedMime}' for domain '${domain}'.`,
+    );
+  }
+
+  if (
+    typeof contentLength !== 'number' ||
+    !Number.isSafeInteger(contentLength) ||
+    contentLength <= 0
+  ) {
+    throw new StorageError(
+      'STORAGE_INVALID_INPUT',
+      'contentLength must be a positive safe integer in bytes.',
+    );
+  }
+
+  const maxBytes =
+    normalizedMime === 'application/pdf'
+      ? MAX_PDF_UPLOAD_BYTES
+      : MAX_IMAGE_UPLOAD_BYTES;
+
+  if (contentLength > maxBytes) {
+    throw new StorageError(
+      'STORAGE_PAYLOAD_TOO_LARGE',
+      `File size (${contentLength} bytes) exceeds maximum allowed (${maxBytes} bytes) for ${normalizedMime}.`,
+    );
+  }
+
+  return { contentType: normalizedMime, contentLength };
+}
+
+/**
+ * Strictly validates canonical `{organizationId}/media/{uuid}.webp` or
+ * `{organizationId}/lot-photos/{entityId}/{uuid}` syntax and optional active
+ * organization prefix equality without normalization or decoding.
  */
 export function assertValidPublicMediaKey(
   storageKey: unknown,
@@ -187,7 +322,8 @@ export function assertValidPublicMediaKey(
 }
 
 /**
- * Strictly validates canonical `{organizationId}/evidence/{uuid}` syntax and
+ * Strictly validates canonical `{organizationId}/evidence/{uuid}` or
+ * `{organizationId}/(coa|pcp|destruction|expenses)/{entityId}/{uuid}` syntax and
  * optional active organization prefix equality without normalization or decoding.
  */
 export function assertValidPrivateEvidenceKey(
@@ -649,6 +785,250 @@ export class StorageService implements IStoragePort {
     }
 
     return presignedUrl;
+  }
+
+  public async createPresignedUploadUrl(
+    input: CreatePresignedUploadUrlInput,
+  ): Promise<CreatePresignedUploadUrlResult> {
+    assertTrustedAuthSession(input.actor);
+    assertTenantScope(input.actor, input.organizationId);
+    const ctx = toTenantExecutionContext(input.actor);
+
+    if (!isStorageUploadDomain(input.domain)) {
+      throw new StorageError(
+        'STORAGE_INVALID_INPUT',
+        'Invalid storage upload domain.',
+      );
+    }
+    if (!isValidUuid(input.entityId)) {
+      throw new StorageError(
+        'STORAGE_INVALID_INPUT',
+        'entityId must be a valid UUID.',
+      );
+    }
+    const normalizedEntityId = input.entityId.toLowerCase();
+    const { contentType, contentLength } = validateUploadMimeAndSize(
+      input.domain,
+      input.contentType,
+      input.contentLength,
+    );
+
+    const ttlSeconds =
+      input.ttlSeconds === undefined
+        ? DEFAULT_PRESIGNED_UPLOAD_TTL_SECONDS
+        : validatePresignedUrlTtl(input.ttlSeconds);
+
+    await this.securityRepository.verifyActiveTenantAccess(ctx);
+
+    const bucketClassification: StorageBucketClassification =
+      input.domain === 'lot-photos' ? 'PUBLIC_MEDIA' : 'PRIVATE_EVIDENCE';
+
+    const rawKey = `${ctx.organizationId}/${input.domain}/${normalizedEntityId}/${this.nextUuid()}`;
+    const storageKey =
+      bucketClassification === 'PUBLIC_MEDIA'
+        ? assertValidPublicMediaKey(rawKey, ctx.organizationId)
+        : assertValidPrivateEvidenceKey(rawKey, ctx.organizationId);
+
+    const rawIssuedAtMs = this.clock.now().getTime();
+    if (!Number.isFinite(rawIssuedAtMs)) {
+      throw new StorageError(
+        'STORAGE_CONFIGURATION_ERROR',
+        'Storage clock must return a valid Date.',
+      );
+    }
+    const issuedAt = new Date(Math.floor(rawIssuedAtMs / 1000) * 1000);
+
+    const uploadUrl = await this.executeBackend(() =>
+      this.backend.createPresignedPutUrl({
+        bucketClassification,
+        key: storageKey,
+        contentType,
+        contentLength,
+        ttlSeconds,
+        issuedAt,
+      }),
+    );
+
+    return {
+      uploadUrl,
+      storageKey,
+      bucketClassification,
+      expiresInSeconds: ttlSeconds,
+      requiredHeaders: {
+        'Content-Type': contentType,
+      },
+      ...(bucketClassification === 'PUBLIC_MEDIA'
+        ? { publicUrl: this.backend.formatPublicMediaUrl(storageKey) }
+        : {}),
+    };
+  }
+
+  public async confirmPresignedUpload(
+    input: ConfirmPresignedUploadInput,
+  ): Promise<ConfirmPresignedUploadResult> {
+    assertTrustedAuthSession(input.actor);
+    assertTenantScope(input.actor, input.organizationId);
+    const ctx = toTenantExecutionContext(input.actor);
+
+    if (!isStorageUploadDomain(input.domain)) {
+      throw new StorageError(
+        'STORAGE_INVALID_INPUT',
+        'Invalid storage upload domain.',
+      );
+    }
+    if (!isValidUuid(input.entityId)) {
+      throw new StorageError(
+        'STORAGE_INVALID_INPUT',
+        'entityId must be a valid UUID.',
+      );
+    }
+    const normalizedEntityId = input.entityId.toLowerCase();
+    const bucketClassification: StorageBucketClassification =
+      input.domain === 'lot-photos' ? 'PUBLIC_MEDIA' : 'PRIVATE_EVIDENCE';
+
+    const storageKey =
+      bucketClassification === 'PUBLIC_MEDIA'
+        ? assertValidPublicMediaKey(input.storageKey, ctx.organizationId)
+        : assertValidPrivateEvidenceKey(input.storageKey, ctx.organizationId);
+
+    const parsed = parseScopedStorageKey(storageKey);
+    if (
+      !parsed ||
+      parsed.domain !== input.domain ||
+      parsed.entityId !== normalizedEntityId
+    ) {
+      throw new StorageError(
+        'STORAGE_KEY_FORBIDDEN',
+        'Storage key does not match the requested domain and entityId.',
+      );
+    }
+
+    let normalizedDeclaredSha256: string | undefined;
+    if (input.declaredSha256Hash !== undefined) {
+      if (
+        typeof input.declaredSha256Hash !== 'string' ||
+        !SHA256_HEX_REGEX.test(input.declaredSha256Hash.trim())
+      ) {
+        throw new StorageError(
+          'STORAGE_INVALID_INPUT',
+          'declaredSha256Hash must be a valid 64-character hexadecimal SHA-256 digest.',
+        );
+      }
+      normalizedDeclaredSha256 = input.declaredSha256Hash.trim().toLowerCase();
+    }
+
+    const auditCtx = normalizeAuditContext(input.auditContext);
+
+    await this.securityRepository.verifyActiveTenantAccess(ctx);
+
+    const head = await this.executeBackend(() =>
+      this.backend.headObjectMetadata({
+        bucketClassification,
+        key: storageKey,
+      }),
+    );
+    if (!head) {
+      throw new StorageError(
+        'STORAGE_OBJECT_NOT_FOUND',
+        'Uploaded storage object was not found in target bucket.',
+      );
+    }
+
+    const effectiveContentType =
+      head.contentType ??
+      (bucketClassification === 'PUBLIC_MEDIA'
+        ? 'image/jpeg'
+        : 'application/pdf');
+    validateUploadMimeAndSize(
+      input.domain,
+      effectiveContentType,
+      head.contentLength,
+    );
+
+    const confirmedAt = this.clock.now();
+
+    if (bucketClassification === 'PUBLIC_MEDIA') {
+      return {
+        storageKey,
+        bucketClassification,
+        sha256Hash: null,
+        byteLength: head.contentLength,
+        contentType: effectiveContentType.toLowerCase(),
+        confirmedAt: confirmedAt.toISOString(),
+        publicUrl: this.backend.formatPublicMediaUrl(storageKey),
+      };
+    }
+
+    const bytes = await this.executeBackend(() =>
+      this.backend.getPrivateEvidenceBytes(storageKey),
+    );
+    if (!bytes || bytes.byteLength === 0) {
+      throw new StorageError(
+        'STORAGE_OBJECT_NOT_FOUND',
+        'Uploaded private evidence object was not found or is empty.',
+      );
+    }
+
+    const sha256Hash = computeSha256Hex(bytes);
+    if (
+      normalizedDeclaredSha256 !== undefined &&
+      normalizedDeclaredSha256 !== sha256Hash
+    ) {
+      throw new StorageError(
+        'STORAGE_INVALID_INPUT',
+        'Declared SHA-256 hash does not match uploaded object bytes.',
+      );
+    }
+
+    await this.executeAudit(() =>
+      this.securityRepository.recordPrivateEvidenceAudit(ctx, {
+        auditId: this.nextUuid(),
+        organizationId: ctx.organizationId,
+        actorUserId: ctx.userId,
+        entityType: 'PRIVATE_EVIDENCE',
+        entityId: storageKey,
+        action: 'PRIVATE_EVIDENCE_UPLOADED',
+        nextState: {
+          storageKey,
+          domain: input.domain,
+          entityId: normalizedEntityId,
+          bucketClassification: 'PRIVATE_EVIDENCE',
+          sha256Hash,
+          contentType: effectiveContentType.toLowerCase(),
+          byteLength: bytes.byteLength,
+          ...(auditCtx.correlationId
+            ? { correlationId: auditCtx.correlationId }
+            : {}),
+        },
+        ipAddress: auditCtx.ipAddress,
+        createdAt: confirmedAt,
+      }),
+    );
+
+    return {
+      storageKey,
+      bucketClassification,
+      sha256Hash,
+      byteLength: bytes.byteLength,
+      contentType: effectiveContentType.toLowerCase(),
+      confirmedAt: confirmedAt.toISOString(),
+    };
+  }
+
+  public async getPublicMediaBytes(
+    input: GetPublicMediaBytesInput,
+  ): Promise<Uint8Array | null> {
+    assertTrustedAuthSession(input.actor);
+    assertTenantScope(input.actor, input.organizationId);
+    const ctx = toTenantExecutionContext(input.actor);
+    const storageKey = assertValidPublicMediaKey(
+      input.storageKey,
+      ctx.organizationId,
+    );
+    await this.securityRepository.verifyActiveTenantAccess(ctx);
+    return this.executeBackend(() =>
+      this.backend.getPublicMediaBytes(storageKey),
+    );
   }
 
   private nextUuid(): string {

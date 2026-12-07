@@ -77,7 +77,12 @@ export type FunctionalRequirementId =
   | 'FR-CAN-03'
   | 'FR-CAN-04';
 
-export type RequirementId = FunctionalRequirementId | 'AUTH-MEMBERSHIP';
+export type RequirementId =
+  | FunctionalRequirementId
+  | 'AUTH-MEMBERSHIP'
+  | 'FACILITY-EDGE'
+  | 'CANNABIS-B2B'
+  | 'CANNABIS-SCOREBOARD';
 
 export type CapabilityRestrictionScope =
   | 'NONE'
@@ -231,8 +236,22 @@ export type CapabilityId =
   | 'FR-CAN-04:export'
   | 'FR-CAN-04:read-summary'
   // Internal membership administration (ARCHITECT_CFO only)
+  | 'AUTH-MEMBERSHIP:list'
+  | 'AUTH-MEMBERSHIP:update-role'
+  | 'AUTH-MEMBERSHIP:onboard'
   | 'AUTH-MEMBERSHIP:deactivate'
-  | 'AUTH-MEMBERSHIP:reactivate';
+  | 'AUTH-MEMBERSHIP:reactivate'
+  // FACILITY-EDGE: Facility OS edge tokens & alert incidents
+  | 'FACILITY-EDGE:tokens-read'
+  | 'FACILITY-EDGE:tokens-manage'
+  | 'FACILITY-EDGE:incidents-read'
+  | 'FACILITY-EDGE:incidents-acknowledge'
+  // CANNABIS-B2B: Bulk B2B wholesale orders (flower & clones) & A/R settlement
+  | 'CANNABIS-B2B:read'
+  | 'CANNABIS-B2B:manage'
+  | 'CANNABIS-B2B:record-payment'
+  // CANNABIS-SCOREBOARD: CFO-only $600k buyout underwriting & corporate OpEx/CapEx scoreboard
+  | 'CANNABIS-SCOREBOARD:read';
 
 export type CapabilityInput = CapabilityId | FunctionalRequirementId;
 
@@ -1170,6 +1189,30 @@ export const CAPABILITY_METADATA: Readonly<
   },
 
   // Internal membership lifecycle administration
+  'AUTH-MEMBERSHIP:list': {
+    id: 'AUTH-MEMBERSHIP:list',
+    requirementId: 'AUTH-MEMBERSHIP',
+    action: 'list',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'AUTH-MEMBERSHIP:update-role': {
+    id: 'AUTH-MEMBERSHIP:update-role',
+    requirementId: 'AUTH-MEMBERSHIP',
+    action: 'update-role',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'AUTH-MEMBERSHIP:onboard': {
+    id: 'AUTH-MEMBERSHIP:onboard',
+    requirementId: 'AUTH-MEMBERSHIP',
+    action: 'onboard',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
   'AUTH-MEMBERSHIP:deactivate': {
     id: 'AUTH-MEMBERSHIP:deactivate',
     requirementId: 'AUTH-MEMBERSHIP',
@@ -1184,6 +1227,72 @@ export const CAPABILITY_METADATA: Readonly<
     action: 'reactivate',
     allowedOrganizationTypes: BOTH_ORG_TYPES,
     requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  // Facility OS edge tokens & alert incidents
+  'FACILITY-EDGE:tokens-read': {
+    id: 'FACILITY-EDGE:tokens-read',
+    requirementId: 'FACILITY-EDGE',
+    action: 'tokens-read',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  'FACILITY-EDGE:tokens-manage': {
+    id: 'FACILITY-EDGE:tokens-manage',
+    requirementId: 'FACILITY-EDGE',
+    action: 'tokens-manage',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'FACILITY-EDGE:incidents-read': {
+    id: 'FACILITY-EDGE:incidents-read',
+    requirementId: 'FACILITY-EDGE',
+    action: 'incidents-read',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  'FACILITY-EDGE:incidents-acknowledge': {
+    id: 'FACILITY-EDGE:incidents-acknowledge',
+    requirementId: 'FACILITY-EDGE',
+    action: 'incidents-acknowledge',
+    allowedOrganizationTypes: BOTH_ORG_TYPES,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  // CANNABIS-B2B
+  'CANNABIS-B2B:read': {
+    id: 'CANNABIS-B2B:read',
+    requirementId: 'CANNABIS-B2B',
+    action: 'read',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: false,
+    restrictionScope: 'NONE',
+  },
+  'CANNABIS-B2B:manage': {
+    id: 'CANNABIS-B2B:manage',
+    requirementId: 'CANNABIS-B2B',
+    action: 'manage',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'CANNABIS-B2B:record-payment': {
+    id: 'CANNABIS-B2B:record-payment',
+    requirementId: 'CANNABIS-B2B',
+    action: 'record-payment',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: true,
+    restrictionScope: 'NONE',
+  },
+  'CANNABIS-SCOREBOARD:read': {
+    id: 'CANNABIS-SCOREBOARD:read',
+    requirementId: 'CANNABIS-SCOREBOARD',
+    action: 'read',
+    allowedOrganizationTypes: CANNABIS_ONLY,
+    requiresAal2: false,
     restrictionScope: 'NONE',
   },
 };
@@ -1311,8 +1420,19 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-04:update',
     'FR-CAN-04:delete',
     'FR-CAN-04:export',
+    'AUTH-MEMBERSHIP:list',
+    'AUTH-MEMBERSHIP:update-role',
+    'AUTH-MEMBERSHIP:onboard',
     'AUTH-MEMBERSHIP:deactivate',
     'AUTH-MEMBERSHIP:reactivate',
+    'FACILITY-EDGE:tokens-read',
+    'FACILITY-EDGE:tokens-manage',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
+    'CANNABIS-B2B:read',
+    'CANNABIS-B2B:manage',
+    'CANNABIS-B2B:record-payment',
+    'CANNABIS-SCOREBOARD:read',
   ]),
 
   [UserRole.HUNTER_MECHANIC]: freezeSet([
@@ -1335,12 +1455,6 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-VLT-01:read-status',
     'FR-VLT-02:create-broker',
     'FR-VLT-04:read-own-leads',
-    // Cannabis grants apply strictly if holding an explicit CANNABIS_NURSERY_AND_PROCESSING membership
-    'FR-CAN-01:create',
-    'FR-CAN-01:relocate',
-    'FR-CAN-02:execute-run',
-    'FR-CAN-03:witness',
-    'FR-CAN-04:read-summary',
   ]),
 
   [UserRole.ONTARIO_STRIPPER]: freezeSet([
@@ -1396,6 +1510,13 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-04:delete',
     'FR-CAN-04:sign-off',
     'FR-CAN-04:export',
+    'FACILITY-EDGE:tokens-read',
+    'FACILITY-EDGE:tokens-manage',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
+    'CANNABIS-B2B:read',
+    'CANNABIS-B2B:manage',
+    'CANNABIS-B2B:record-payment',
   ]),
 
   [UserRole.NURSERY_CULTIVATION_TECH]: freezeSet([
@@ -1405,6 +1526,8 @@ export const ROLE_CAPABILITY_MATRIX: Readonly<
     'FR-CAN-02:execute-run',
     'FR-CAN-03:execute',
     'FR-CAN-03:witness',
+    'FACILITY-EDGE:incidents-read',
+    'FACILITY-EDGE:incidents-acknowledge',
   ]),
 
   // EDGE_GATEWAY tokens/roles are restricted exclusively to /api/edge/* webhook endpoints

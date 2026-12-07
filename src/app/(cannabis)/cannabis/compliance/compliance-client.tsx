@@ -2,7 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UserRole } from '@prisma/client';
+import {
+  MfaStepUpModal,
+  type SupabaseBrowserClientFactory,
+  useAal2StepUp,
+} from '@/app/components/MfaStepUpModal';
 import { QrScannerInput } from '@/app/components/QrScannerInput';
+import { R2PresignedUploader } from '@/app/components/R2PresignedUploader';
 import {
   type CannabisReleaseProductClass,
   CTLS_REPORTING_CLASSES,
@@ -33,6 +39,9 @@ export interface ComplianceClientProps {
   readonly canSignOff: boolean;
   readonly initialPreview?: MonthlyCompliancePreviewResult;
   readonly initialLotsOverview?: ComplianceLotsOverviewResult;
+  readonly supabaseUrl?: string | null;
+  readonly supabaseAnonKey?: string | null;
+  readonly createSupabaseClient?: SupabaseBrowserClientFactory;
 }
 
 const TOUCH_INPUT_STYLE: React.CSSProperties = {
@@ -241,7 +250,16 @@ export function ComplianceClient({
   canSignOff,
   initialPreview,
   initialLotsOverview,
+  supabaseUrl = null,
+  supabaseAnonKey = null,
+  createSupabaseClient,
 }: ComplianceClientProps): React.ReactElement {
+  const { effectiveAal, runWithAal2, modalProps } = useAal2StepUp({
+    initialAal: aal,
+    supabaseUrl,
+    supabaseAnonKey,
+    createClient: createSupabaseClient,
+  });
   const [reportingPeriod, setReportingPeriod] = useState<string>(
     initialPreview?.reportingPeriod ?? getCurrentUtcReportingPeriod(),
   );
@@ -665,87 +683,26 @@ export function ComplianceClient({
     reportingPeriod,
   ]);
 
-  const handleUploadEvidenceFile = useCallback(
-    async (documentType: 'coa' | 'pcp', file: File | null) => {
-      if (!file) {
+  const handlePresignOpen = useCallback(
+    async (
+      storageKey: string | null | undefined,
+      documentType: 'coa' | 'pcp',
+    ) => {
+      if (!storageKey) {
+        setFeedback({
+          tone: 'ERROR',
+          message: `No ${documentType.toUpperCase()} R2 storage key is attached to this record.`,
+        });
         return;
       }
       setBusy(true);
-      setFeedback(null);
-      try {
-        const idempotencyKey = generateClientUuid();
-        const formData = new FormData();
-        formData.append('documentType', documentType);
-        formData.append(
-          'metadata',
-          JSON.stringify({
-            action: 'upload-document',
-            documentType,
-            idempotencyKey,
-          }),
-        );
-        formData.append('file', file);
-
-        const response = await fetch('/api/cannabis/compliance/coa', {
-          method: 'POST',
-          headers: {
-            'Idempotency-Key': idempotencyKey,
-          },
-          body: formData,
-        });
-        const json = await response.json();
-        if (!response.ok) {
-          setFeedback({
-            tone: 'ERROR',
-            message: extractApiErrorMessage(
-              json,
-              `Failed to upload ${documentType.toUpperCase()} document.`,
-            ),
-          });
-          return;
-        }
-        if (documentType === 'coa') {
-          setCoaStorageKey(json.storageKey);
-          setCoaSha256(json.sha256Hash);
-        } else {
-          setMetaPcpStorageKey(json.storageKey);
-          setMetaPcpSha256(json.sha256Hash);
-        }
-        setFeedback({
-          tone: 'SUCCESS',
-          message: `Uploaded ${documentType.toUpperCase()} to private R2 (${json.storageKey}).`,
-        });
-      } catch {
-        setFeedback({
-          tone: 'ERROR',
-          message: `Network error uploading ${documentType.toUpperCase()} document.`,
-        });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
-  );
-
-  const handlePresignOpen = useCallback(
-    async (
-      lotId: string,
-      documentType: 'coa' | 'pcp',
-      coaRecordId?: string,
-    ) => {
-      setBusy(true);
       try {
         const params = new URLSearchParams({
-          view: 'presign',
-          lotId,
-          documentType,
+          key: storageKey,
           ttlSeconds: '900',
         });
-        if (coaRecordId) {
-          params.set('coaRecordId', coaRecordId);
-        }
         const response = await fetch(
-          `/api/cannabis/compliance/coa?${params.toString()}`,
+          `/api/storage/presign-download?${params.toString()}`,
           { method: 'GET', cache: 'no-store' },
         );
         const json = await response.json();
@@ -1102,7 +1059,8 @@ export function ComplianceClient({
               QAP Release
             </h1>
             <p style={{ margin: '4px 0 0', fontWeight: 600, color: '#334155' }}>
-              {organizationName} · Role: {actorRole} · MFA: {aal.toUpperCase()}
+              {organizationName} · Role: {actorRole} · MFA:{' '}
+              {effectiveAal.toUpperCase()}
               {isSummaryOnly ? ' · SUMMARY ONLY' : ''}
             </p>
           </div>
@@ -1626,8 +1584,10 @@ export function ComplianceClient({
             <button
               type="button"
               data-testid="export-ctls-csv-btn"
-              onClick={() => void handleExportCtls()}
-              disabled={busy || !canExport || aal !== 'aal2'}
+              onClick={() =>
+                void runWithAal2('Export Health Canada CTLS CSV', handleExportCtls)
+              }
+              disabled={busy || !canExport}
               style={TOUCH_BUTTON_PRIMARY}
             >
               Export CTLS CSV
@@ -1635,8 +1595,10 @@ export function ComplianceClient({
             <button
               type="button"
               data-testid="export-b300-csv-btn"
-              onClick={() => void handleExportB300()}
-              disabled={busy || !canExport || aal !== 'aal2'}
+              onClick={() =>
+                void runWithAal2('Export CRA Form B300 CSV', handleExportB300)
+              }
+              disabled={busy || !canExport}
               style={TOUCH_BUTTON_PRIMARY}
             >
               Export B300 CSV
@@ -1919,22 +1881,24 @@ export function ComplianceClient({
                       style={{ ...TOUCH_INPUT_STYLE, marginTop: '4px' }}
                     />
                   </label>
-                  <label style={{ fontWeight: 700 }}>
-                    Upload PCP Document (Private R2)
-                    <input
-                      data-testid="pcp-file-input"
-                      type="file"
-                      accept="application/pdf,image/jpeg,image/png,image/webp"
-                      disabled={busy || selectedLot.qapReleasedAt !== null}
-                      onChange={(e) =>
-                        void handleUploadEvidenceFile(
-                          'pcp',
-                          e.target.files?.[0] ?? null,
-                        )
-                      }
-                      style={{ ...TOUCH_INPUT_STYLE, marginTop: '4px' }}
-                    />
-                  </label>
+                  <R2PresignedUploader
+                    domain="pcp"
+                    entityId={selectedLot.id}
+                    label="Upload PCP Document (Private R2)"
+                    disabled={busy || selectedLot.qapReleasedAt !== null}
+                    testId="pcp-file-input"
+                    onUploadComplete={(result) => {
+                      setMetaPcpStorageKey(result.storageKey);
+                      setMetaPcpSha256(result.sha256Hash ?? '');
+                      setFeedback({
+                        tone: 'SUCCESS',
+                        message: `Uploaded PCP to private R2 (${result.storageKey}).`,
+                      });
+                    }}
+                    onUploadError={(message) =>
+                      setFeedback({ tone: 'ERROR', message })
+                    }
+                  />
                 </div>
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   <button
@@ -1951,7 +1915,10 @@ export function ComplianceClient({
                       type="button"
                       data-testid="presign-pcp-btn"
                       onClick={() =>
-                        void handlePresignOpen(selectedLot.id, 'pcp')
+                        void handlePresignOpen(
+                          selectedLot.pcpDocumentStorageKey,
+                          'pcp',
+                        )
                       }
                       disabled={busy}
                       style={TOUCH_BUTTON_SECONDARY}
@@ -1982,22 +1949,24 @@ export function ComplianceClient({
                     marginBottom: '10px',
                   }}
                 >
-                  <label style={{ fontWeight: 700 }}>
-                    Upload CoA PDF (Private R2)
-                    <input
-                      data-testid="coa-file-input"
-                      type="file"
-                      accept="application/pdf,image/jpeg,image/png,image/webp"
-                      disabled={busy}
-                      onChange={(e) =>
-                        void handleUploadEvidenceFile(
-                          'coa',
-                          e.target.files?.[0] ?? null,
-                        )
-                      }
-                      style={{ ...TOUCH_INPUT_STYLE, marginTop: '4px' }}
-                    />
-                  </label>
+                  <R2PresignedUploader
+                    domain="coa"
+                    entityId={selectedLot.id}
+                    label="Upload CoA PDF (Private R2)"
+                    disabled={busy}
+                    testId="coa-file-input"
+                    onUploadComplete={(result) => {
+                      setCoaStorageKey(result.storageKey);
+                      setCoaSha256(result.sha256Hash ?? '');
+                      setFeedback({
+                        tone: 'SUCCESS',
+                        message: `Uploaded CoA to private R2 (${result.storageKey}).`,
+                      });
+                    }}
+                    onUploadError={(message) =>
+                      setFeedback({ tone: 'ERROR', message })
+                    }
+                  />
                   <label style={{ fontWeight: 700 }}>
                     CoA R2 Storage Key
                     <input
@@ -2173,11 +2142,7 @@ export function ComplianceClient({
                           type="button"
                           data-testid={`presign-coa-${coa.id}`}
                           onClick={() =>
-                            void handlePresignOpen(
-                              selectedLot.id,
-                              'coa',
-                              coa.id,
-                            )
+                            void handlePresignOpen(coa.coaStorageKey, 'coa')
                           }
                           disabled={busy}
                           style={TOUCH_BUTTON_SECONDARY}
@@ -2244,8 +2209,12 @@ export function ComplianceClient({
                   <button
                     type="button"
                     data-testid="qap-place-hold-btn"
-                    onClick={() => void handleSetComplianceHold(true)}
-                    disabled={busy || !canSignOff || aal !== 'aal2'}
+                    onClick={() =>
+                      void runWithAal2('Place QAP Compliance Hold', () =>
+                        handleSetComplianceHold(true),
+                      )
+                    }
+                    disabled={busy || !canSignOff}
                     style={TOUCH_BUTTON_DANGER}
                   >
                     {selectedLot.qapReleasedAt
@@ -2256,8 +2225,12 @@ export function ComplianceClient({
                     <button
                       type="button"
                       data-testid="qap-clear-hold-btn"
-                      onClick={() => void handleSetComplianceHold(false)}
-                      disabled={busy || !canSignOff || aal !== 'aal2'}
+                      onClick={() =>
+                        void runWithAal2('Clear QAP Compliance Hold', () =>
+                          handleSetComplianceHold(false),
+                        )
+                      }
+                      disabled={busy || !canSignOff}
                       style={TOUCH_BUTTON_SECONDARY}
                     >
                       Clear Compliance Hold
@@ -2266,11 +2239,12 @@ export function ComplianceClient({
                   <button
                     type="button"
                     data-testid="qap-release-lot-btn"
-                    onClick={() => void handleReleaseLot()}
+                    onClick={() =>
+                      void runWithAal2('Sign Off & Release Lot', handleReleaseLot)
+                    }
                     disabled={
                       busy ||
                       !canSignOff ||
-                      aal !== 'aal2' ||
                       selectedLot.qapReleasedAt !== null
                     }
                     style={TOUCH_BUTTON_PRIMARY}
@@ -2283,6 +2257,7 @@ export function ComplianceClient({
           )}
         </section>
       )}
+      <MfaStepUpModal {...modalProps} />
     </main>
   );
 }

@@ -642,6 +642,7 @@ describe('Barrel Export Smoke Test & Pure Domain Boundary Verification', () => {
       name.endsWith('.ts'),
     );
     expect(cannabisEntries.sort()).toEqual([
+      'b2b-wholesale-order.ts',
       'ctls-and-b300-calculators.ts',
       'destruction-and-release.ts',
       'index.ts',

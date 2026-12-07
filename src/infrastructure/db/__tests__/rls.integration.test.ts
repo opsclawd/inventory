@@ -39,7 +39,23 @@ import {
   handleEdgeRollupsPost,
   IngestEdgeWebhookUseCase,
 } from '@/modules/facility-os';
+import { createAuthSessionContext } from '@/modules/shared-ops/auth/auth.contracts';
 import { createPrismaAuthRepository } from '@/modules/shared-ops/auth/auth-context';
+import {
+  WholesaleOrdersService,
+  createPrismaWholesaleOrdersRepository,
+} from '@/modules/cannabis-compliance/wholesale-orders';
+import {
+  BuyoutScoreboardQueryService,
+  createPrismaScoreboardRepository,
+} from '@/modules/cannabis-compliance/commercial-scoreboard';
+import { handleHealthGet } from '@/modules/shared-ops/health/health-route.handler';
+import {
+  createPrismaStorageSecurityRepository,
+  handleStoragePresignDownloadGet,
+  handleStoragePresignUploadPost,
+  InMemoryStorageAdapter,
+} from '@/modules/shared-ops/storage';
 import { PHASE1A_SEED_IDS } from '../../../../prisma/seed';
 
 function requirePostgresUrl(envName: 'TEST_DATABASE_URL' | 'DIRECT_URL'): string {
@@ -1722,7 +1738,18 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       )
     `;
 
-    // b. FacilityEdgeToken SELECT scoping: QAP/Tech see 0 rows; peer EDGE_GATEWAY sees only its own token; CFO sees org-only
+    // b. FacilityEdgeToken SELECT scoping: NURSERY_CULTIVATION_TECH sees 0 rows; peer EDGE_GATEWAY sees only its own token; QAP & CFO see org-only
+    const techTokens = await withTenantTransaction(
+      runtimePrisma,
+      {
+        organizationId: CANNABIS_ORG,
+        userId: NURSERY_TECH,
+        role: UserRole.NURSERY_CULTIVATION_TECH,
+      },
+      async (tx) => tx.facilityEdgeToken.findMany(),
+    );
+    expect(techTokens).toHaveLength(0);
+
     const qapTokens = await withTenantTransaction(
       runtimePrisma,
       {
@@ -1732,7 +1759,8 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       },
       async (tx) => tx.facilityEdgeToken.findMany(),
     );
-    expect(qapTokens).toHaveLength(0);
+    expect(qapTokens.some((t) => t.id === tokenA.tokenId)).toBe(true);
+    expect(qapTokens.some((t) => t.id === tokenSalvage.tokenId)).toBe(false);
 
     const edgeBTokens = await withTenantTransaction(
       runtimePrisma,
@@ -2114,7 +2142,7 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
       }),
       { authDeps, useCase },
     );
-    expect(revokedRes.status).toBe(403);
+    expect(revokedRes.status).toBe(401);
 
     const expiredRes = await handleEdgeRollupsPost(
       new Request('https://erp.local/api/edge/rollups', {
@@ -2270,6 +2298,918 @@ describe('Live PostgreSQL erp_app_user FORCE RLS, SQL constraints & triggers', (
           where: { id: cannabisAlertBody1.incident.id },
           data: { acknowledgedByUserId: MECHANIC_USER },
         }),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('15. Issue #18: GET /api/health executes bare SELECT 1 as erp_app_user without setting tenant GUCs or touching tenant tables', async () => {
+    const res = await handleHealthGet({ prisma: singleConnRuntimePrisma });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store, max-age=0');
+    expect(await res.json()).toEqual({ status: 'ok', db: 'connected' });
+
+    const gucCheck = await singleConnRuntimePrisma.$queryRaw<
+      Array<{ currentUser: string; orgId: string | null }>
+    >`
+      SELECT
+        current_user::text AS "currentUser",
+        "shared"."current_org_id"()::text AS "orgId"
+    `;
+    expect(gucCheck[0]?.currentUser).toBe('erp_app_user');
+    expect(gucCheck[0]?.orgId).toBeNull();
+  });
+
+  it('16. Issue #38: enforces erp_app_user RLS cross-tenant upload/download presign rejection, per-record ownership, and immediate revocation denial', async () => {
+    const securityRepo = createPrismaStorageSecurityRepository({
+      prisma: runtimePrisma,
+    });
+    const storage = new InMemoryStorageAdapter({
+      securityRepository: securityRepo,
+    });
+
+    const cfoCannabisSession = createAuthSessionContext({
+      userId: CFO_USER,
+      activeOrganizationId: CANNABIS_ORG,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      role: UserRole.ARCHITECT_CFO,
+      activeMemberships: [
+        {
+          membershipId: randomUUID(),
+          organizationId: CANNABIS_ORG,
+          organizationSlug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationName: 'Cannabis Nursery',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.ARCHITECT_CFO,
+          isDefaultWorkspace: false,
+        },
+      ],
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+
+    const cfoSalvageSession = createAuthSessionContext({
+      userId: CFO_USER,
+      activeOrganizationId: SALVAGE_ORG,
+      activeOrganizationType: OrganizationType.SALVAGE_AND_EXPORT,
+      role: UserRole.ARCHITECT_CFO,
+      activeMemberships: [
+        {
+          membershipId: randomUUID(),
+          organizationId: SALVAGE_ORG,
+          organizationSlug: 'ORG_SALVAGE_EXPORT',
+          organizationName: 'Salvage Export',
+          organizationType: OrganizationType.SALVAGE_AND_EXPORT,
+          role: UserRole.ARCHITECT_CFO,
+          isDefaultWorkspace: true,
+        },
+      ],
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+
+    // 1. Seed a CannabisStrain + CannabisLot in CANNABIS_ORG
+    const strainId = randomUUID();
+    const cannabisLotId = randomUUID();
+    await withTenantTransaction(
+      runtimePrisma,
+      {
+        organizationId: CANNABIS_ORG,
+        userId: CFO_USER,
+        role: UserRole.ARCHITECT_CFO,
+      },
+      async (tx) => {
+        await tx.cannabisStrain.create({
+          data: {
+            id: strainId,
+            organizationId: CANNABIS_ORG,
+            name: `R2 Strain ${strainId.slice(0, 8)}`,
+          },
+        });
+        await tx.cannabisLot.create({
+          data: {
+            id: cannabisLotId,
+            organizationId: CANNABIS_ORG,
+            lotBarcode: `R2-LOT-${cannabisLotId.slice(0, 8)}`,
+            strainId,
+            lotStage: CannabisLotStage.DRIED_FLOWER,
+            netMassTenthGrams: 5000,
+          },
+        });
+      },
+    );
+
+    // 2. Presign + PUT + Confirm CoA in CANNABIS_ORG persists PRIVATE_EVIDENCE_UPLOADED under RLS
+    const presignRes = await handleStoragePresignUploadPost(
+      new Request('https://erp.example.com/api/storage/presign-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presign',
+          domain: 'coa',
+          entityId: cannabisLotId,
+          contentType: 'application/pdf',
+          contentLength: 16,
+        }),
+      }),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(presignRes.status).toBe(200);
+    const presignJson = (await presignRes.json()) as { storageKey: string };
+
+    storage.simulatePresignedPut(
+      presignJson.storageKey,
+      new TextEncoder().encode('%PDF-1.4\nrls-test'),
+      'application/pdf',
+      'PRIVATE_EVIDENCE',
+    );
+
+    // Before confirm, download fails closed with 403 STORAGE_KEY_FORBIDDEN
+    const unconfirmedDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(unconfirmedDownload.status).toBe(403);
+
+    const confirmRes = await handleStoragePresignUploadPost(
+      new Request('https://erp.example.com/api/storage/presign-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'confirm',
+          domain: 'coa',
+          entityId: cannabisLotId,
+          storageKey: presignJson.storageKey,
+        }),
+      }),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(confirmRes.status).toBe(200);
+
+    // 3. Same-org download succeeds after confirm
+    const sameOrgDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => cfoCannabisSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(sameOrgDownload.status).toBe(200);
+
+    // 4. Cross-tenant (SALVAGE_ORG) download with CANNABIS_ORG key is rejected with 403
+    const crossOrgDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => cfoSalvageSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(crossOrgDownload.status).toBe(403);
+
+    // 5. Revoked membership is immediately denied
+    const revokedUserId = randomUUID();
+    const revokedMembershipId = randomUUID();
+    await ownerPrisma.user.create({
+      data: {
+        id: revokedUserId,
+        email: `revoked-r2-${revokedUserId.slice(0, 8)}@example.com`,
+        fullName: 'Revoked R2 User',
+        role: UserRole.CANNABIS_QAP_COMPLIANCE,
+        isActive: true,
+        mfaEnrolled: true,
+      },
+    });
+    await ownerPrisma.organizationMembership.create({
+      data: {
+        id: revokedMembershipId,
+        organizationId: CANNABIS_ORG,
+        userId: revokedUserId,
+        role: UserRole.CANNABIS_QAP_COMPLIANCE,
+        isDefaultWorkspace: true,
+        isActive: false,
+        deactivatedAt: new Date(),
+        revocationReason: 'Issue #38 RLS revocation test',
+      },
+    });
+    const revokedSession = createAuthSessionContext({
+      userId: revokedUserId,
+      activeOrganizationId: CANNABIS_ORG,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+      activeMemberships: [
+        {
+          membershipId: revokedMembershipId,
+          organizationId: CANNABIS_ORG,
+          organizationSlug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationName: 'Cannabis Nursery',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.CANNABIS_QAP_COMPLIANCE,
+          isDefaultWorkspace: true,
+        },
+      ],
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+
+    const revokedDownload = await handleStoragePresignDownloadGet(
+      new Request(
+        `https://erp.example.com/api/storage/presign-download?key=${encodeURIComponent(presignJson.storageKey)}`,
+      ),
+      {
+        resolveSession: async () => revokedSession,
+        storage,
+        prisma: runtimePrisma,
+      },
+    );
+    expect(revokedDownload.status).toBe(403);
+
+    await ownerPrisma.organizationMembership.delete({
+      where: { id: revokedMembershipId },
+    });
+  });
+
+  it('Issue #39: enforces FORCE RLS user isolation, server-verified MFA sync, CFO-only onboarding, and immediate revocation denial under erp_app_user', async () => {
+    const {
+      createPrismaAuthRepository,
+    } = await import('@/modules/shared-ops/auth/auth-context');
+    const authRepo = createPrismaAuthRepository({ prisma: runtimePrisma });
+
+    const tag = randomUUID().slice(0, 8);
+    const salvageOnlyUserId = randomUUID();
+    const salvageOnlyEmail = `salvage-only-${tag}@example.ca`;
+    const cannabisNewUserId = randomUUID();
+    const cannabisNewEmail = `cannabis-new-${tag}@example.ca`;
+
+    // 1. Seed a salvage-only user via ownerPrisma (simulating another org's user)
+    await ownerPrisma.user.create({
+      data: {
+        id: salvageOnlyUserId,
+        email: salvageOnlyEmail,
+        fullName: `Salvage Only ${tag}`,
+        role: UserRole.ONTARIO_STRIPPER,
+        mfaEnrolled: false,
+        isActive: true,
+      },
+    });
+    const salvageMembership = await ownerPrisma.organizationMembership.create({
+      data: {
+        id: randomUUID(),
+        organizationId: SALVAGE_ORG,
+        userId: salvageOnlyUserId,
+        role: UserRole.ONTARIO_STRIPPER,
+        isActive: true,
+      },
+    });
+
+    // 2. Cross-org user enumeration against shared."User" from CANNABIS_ORG CFO returns 0 rows
+    const cannabisCfoCtx = {
+      organizationId: CANNABIS_ORG,
+      userId: CFO_USER,
+      role: UserRole.ARCHITECT_CFO,
+    };
+
+    const enumeratedUsers = await withTenantTransaction(
+      runtimePrisma,
+      cannabisCfoCtx,
+      async (tx) =>
+        tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"::text AS "id"
+          FROM "shared"."User"
+          WHERE "email" = ${salvageOnlyEmail}
+             OR "email" ILIKE ${`%${tag}%`}
+        `,
+    );
+    expect(enumeratedUsers).toHaveLength(0);
+
+    // 3. Direct UPDATE of shared."User"."mfaEnrolled" by erp_app_user is strictly blocked
+    await expect(
+      withTenantTransaction(runtimePrisma, cannabisCfoCtx, async (tx) =>
+        tx.$queryRaw`
+          UPDATE "shared"."User"
+          SET "mfaEnrolled" = true
+          WHERE "id" = ${CFO_USER}::uuid
+        `,
+      ),
+    ).rejects.toThrow();
+
+    // 4. shared.onboard_user_to_current_org creates User + OrganizationMembership + AuditLog for active org
+    const onboarded = await authRepo.onboardOrganizationMember!({
+      actorContext: cannabisCfoCtx,
+      provisionedUserId: cannabisNewUserId,
+      email: cannabisNewEmail,
+      fullName: `Cannabis Tech ${tag}`,
+      role: UserRole.NURSERY_CULTIVATION_TECH,
+      occurredAt: new Date('2026-12-01T12:00:00.000Z'),
+      auditId: randomUUID(),
+    });
+    expect(onboarded.userId).toBe(cannabisNewUserId.toLowerCase());
+    expect(onboarded.organizationId).toBe(CANNABIS_ORG.toLowerCase());
+    expect(onboarded.mfaEnrolled).toBe(false);
+    expect(onboarded.createdUser).toBe(true);
+
+    // Duplicate onboarding in same org fails with MEMBERSHIP_ALREADY_EXISTS
+    await expect(
+      authRepo.onboardOrganizationMember!({
+        actorContext: cannabisCfoCtx,
+        provisionedUserId: null,
+        email: cannabisNewEmail,
+        fullName: `Cannabis Tech ${tag}`,
+        role: UserRole.NURSERY_CULTIVATION_TECH,
+        occurredAt: new Date('2026-12-01T12:01:00.000Z'),
+        auditId: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: 'MEMBERSHIP_ALREADY_EXISTS' });
+
+    // Non-CFO caller cannot onboard
+    await expect(
+      authRepo.onboardOrganizationMember!({
+        actorContext: {
+          organizationId: CANNABIS_ORG,
+          userId: cannabisNewUserId,
+          role: UserRole.NURSERY_CULTIVATION_TECH,
+        },
+        provisionedUserId: randomUUID(),
+        email: `blocked-${tag}@example.ca`,
+        fullName: 'Blocked',
+        role: UserRole.NURSERY_CULTIVATION_TECH,
+        occurredAt: new Date('2026-12-01T12:02:00.000Z'),
+        auditId: randomUUID(),
+      }),
+    ).rejects.toThrow();
+
+    // 5. shared.sync_user_mfa_enrolled updates only current_user_id()
+    const syncedTrue = await authRepo.syncUserMfaEnrolled!(
+      cannabisNewUserId,
+      true,
+    );
+    expect(syncedTrue).toBe(true);
+    const updatedUser = await ownerPrisma.user.findUniqueOrThrow({
+      where: { id: cannabisNewUserId },
+    });
+    expect(updatedUser.mfaEnrolled).toBe(true);
+
+    // 6. Revoking membership immediately denies withTenantTransaction
+    const deactivated = await authRepo.deactivateOrganizationMembership({
+      actorContext: cannabisCfoCtx,
+      membershipId: onboarded.membershipId,
+      reason: 'RLS revocation test',
+      occurredAt: new Date('2026-12-01T12:05:00.000Z'),
+      auditId: randomUUID(),
+    });
+    expect(deactivated.membership.isActive).toBe(false);
+    expect(deactivated.membership.deactivatedAt).not.toBeNull();
+    expect(deactivated.membership.revocationReason).toBe('RLS revocation test');
+
+    await expect(
+      withTenantTransaction(
+        runtimePrisma,
+        {
+          organizationId: CANNABIS_ORG,
+          userId: cannabisNewUserId,
+          role: UserRole.NURSERY_CULTIVATION_TECH,
+        },
+        async (tx) => tx.organizationMembership.findMany(),
+      ),
+    ).rejects.toMatchObject({ code: 'TENANT_CONTEXT_UNAUTHORIZED' });
+
+    // Cleanup mutable memberships only (never DELETE from append-only AuditLog)
+    await ownerPrisma.organizationMembership.delete({
+      where: { id: salvageMembership.id },
+    });
+    await ownerPrisma.organizationMembership.delete({
+      where: { id: onboarded.membershipId },
+    });
+  });
+
+  it('Issue #40: enforces cross-org FacilityEdgeToken & FacilityAlertIncident FORCE RLS isolation, 401 revoked token rejection on /api/edge/rollups and /api/edge/alerts, and incident acknowledgment integrity', async () => {
+    const {
+      createPrismaFacilityAdminRepository,
+      createPrismaEdgeTokenLookupRepository,
+      FacilityOsRepository,
+      OutboxAlertDispatchAdapter,
+      IngestEdgeWebhookUseCase,
+      handleEdgeAlertsPost,
+      handleEdgeRollupsPost,
+    } = await import('@/modules/facility-os');
+
+    const adminRepo = createPrismaFacilityAdminRepository({
+      prisma: runtimePrisma,
+    });
+    const tag = randomUUID().slice(0, 8);
+
+    // Ensure QAP and CFO have mfaEnrolled=true for ensure_org_edge_gateway_service_user
+    await ownerPrisma.user.updateMany({
+      where: { id: { in: [CANNABIS_QAP, CFO_USER] } },
+      data: { mfaEnrolled: true },
+    });
+
+    const qapCtx = {
+      organizationId: CANNABIS_ORG,
+      userId: CANNABIS_QAP,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+    };
+    const salvageCfoCtx = {
+      organizationId: SALVAGE_ORG,
+      userId: CFO_USER,
+      role: UserRole.ARCHITECT_CFO,
+    };
+
+    // 1. Mint token in CANNABIS_ORG via runtimePrisma (erp_app_user + SECURITY DEFINER service user provisioning)
+    const mintedCannabis = await adminRepo.mintEdgeToken(qapCtx, {
+      label: `Brockville Mini PC ${tag}`,
+      siteLocationId: PHASE1A_SEED_IDS.locations.BROCK_SITE_FACILITY,
+      expiresAt: null,
+    });
+    expect(mintedCannabis.rawToken).toMatch(/^fos_edge_[0-9a-f]{64}$/);
+    expect(mintedCannabis.token.status).toBe('ACTIVE');
+
+    // Mint token in SALVAGE_ORG
+    const mintedSalvage = await adminRepo.mintEdgeToken(salvageCfoCtx, {
+      label: `Kemptville Mini PC ${tag}`,
+      siteLocationId: PHASE1A_SEED_IDS.locations.KEMP_ZONE_CONTAINER_PAD,
+      expiresAt: null,
+    });
+
+    // Cross-org FORCE RLS isolation on FacilityEdgeToken
+    const cannabisList = await adminRepo.listEdgeTokensAndLocations(qapCtx);
+    expect(
+      cannabisList.tokens.some((t) => t.id === mintedCannabis.token.id),
+    ).toBe(true);
+    expect(
+      cannabisList.tokens.some((t) => t.id === mintedSalvage.token.id),
+    ).toBe(false);
+
+    // Seed FacilityDevice & FacilityAlertRule in CANNABIS_ORG for webhook ingestion
+    const deviceId = randomUUID();
+    const ruleId = randomUUID();
+    await withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+      await tx.facilityDevice.create({
+        data: {
+          id: deviceId,
+          organizationId: CANNABIS_ORG,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          deviceType: 'CLIMATE_SENSOR',
+          protocol: 'HTTP_REST',
+          externalDeviceId: `ha-sensor-${tag}`,
+          displayName: `Sensor ${tag}`,
+        },
+      });
+      await tx.facilityAlertRule.create({
+        data: {
+          id: ruleId,
+          organizationId: CANNABIS_ORG,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          name: `High Temp ${tag}`,
+          metric: 'TEMP_C',
+          severity: 'CRITICAL',
+          maxMilli: 28000,
+          isEnabled: true,
+        },
+      });
+    });
+
+    const authDeps = {
+      repository: createPrismaEdgeTokenLookupRepository({
+        prisma: runtimePrisma,
+      }),
+    };
+    const useCase = new IngestEdgeWebhookUseCase(
+      new FacilityOsRepository({
+        prisma: runtimePrisma,
+        alertDispatcher: new OutboxAlertDispatchAdapter(),
+      }),
+    );
+
+    // Active minted token succeeds on /api/edge/alerts (201)
+    const alertRes1 = await handleEdgeAlertsPost(
+      new Request('https://erp.local/api/edge/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mintedCannabis.rawToken}`,
+        },
+        body: JSON.stringify({
+          alertRuleId: ruleId,
+          deviceId,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-alert-1-${tag}`,
+          triggeredAt: '2026-12-06T12:00:00.000Z',
+          peakValueMilli: 30500,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(alertRes1.status).toBe(201);
+    const alertBody1 = await alertRes1.json();
+
+    // 2. Rotate token -> old token immediately rejected with 401 on /api/edge/rollups and /api/edge/alerts
+    const rotated = await adminRepo.rotateEdgeToken(qapCtx, {
+      tokenId: mintedCannabis.token.id,
+    });
+    expect(rotated.revokedToken.status).toBe('REVOKED');
+    expect(rotated.newToken.status).toBe('ACTIVE');
+
+    const oldRollupRes = await handleEdgeRollupsPost(
+      new Request('https://erp.local/api/edge/rollups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mintedCannabis.rawToken}`,
+        },
+        body: JSON.stringify({
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-rollup-old-${tag}`,
+          periodStart: '2026-12-06T10:00:00.000Z',
+          periodEnd: '2026-12-06T11:00:00.000Z',
+          avgTempMilliC: 24000,
+          avgLeafVpdMilliKpa: 950,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(oldRollupRes.status).toBe(401);
+
+    const oldAlertRes = await handleEdgeAlertsPost(
+      new Request('https://erp.local/api/edge/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mintedCannabis.rawToken}`,
+        },
+        body: JSON.stringify({
+          alertRuleId: ruleId,
+          deviceId,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-alert-old-${tag}`,
+          triggeredAt: '2026-12-06T12:05:00.000Z',
+          peakValueMilli: 30600,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(oldAlertRes.status).toBe(401);
+
+    // Rotated replacement token succeeds on /api/edge/rollups (201)
+    // Use a unique per-run [periodStart, periodEnd) window so repeated runs on a
+    // persistent database do not collide with the append-only unique constraint.
+    const rollupStart = new Date(
+      Date.now() + (Number.parseInt(tag, 16) % 1_000_000) * 1000,
+    );
+    const rollupEnd = new Date(rollupStart.getTime() + 3_600_000);
+    const newRollupRes = await handleEdgeRollupsPost(
+      new Request('https://erp.local/api/edge/rollups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rotated.rawToken}`,
+        },
+        body: JSON.stringify({
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-rollup-new-${tag}`,
+          periodStart: rollupStart.toISOString(),
+          periodEnd: rollupEnd.toISOString(),
+          avgTempMilliC: 24200,
+          avgLeafVpdMilliKpa: 960,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(newRollupRes.status).toBe(201);
+
+    // 3. Revoke replacement token -> immediately rejected with 401 on /api/edge/rollups and /api/edge/alerts
+    const revoked = await adminRepo.revokeEdgeToken(qapCtx, {
+      tokenId: rotated.newToken.id,
+      reason: 'RLS revocation check',
+    });
+    expect(revoked.changed).toBe(true);
+
+    const revokedRollupRes = await handleEdgeRollupsPost(
+      new Request('https://erp.local/api/edge/rollups', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rotated.rawToken}`,
+        },
+        body: JSON.stringify({
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-rollup-revoked-${tag}`,
+          periodStart: rollupEnd.toISOString(),
+          periodEnd: new Date(rollupEnd.getTime() + 3_600_000).toISOString(),
+          avgTempMilliC: 24200,
+          avgLeafVpdMilliKpa: 960,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(revokedRollupRes.status).toBe(401);
+
+    const revokedAlertRes = await handleEdgeAlertsPost(
+      new Request('https://erp.local/api/edge/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${rotated.rawToken}`,
+        },
+        body: JSON.stringify({
+          alertRuleId: ruleId,
+          deviceId,
+          storageLocationId: PHASE1A_SEED_IDS.locations.BROCK_PROP_R1_T2,
+          idempotencyKey: `issue40-alert-revoked-${tag}`,
+          triggeredAt: '2026-12-06T12:10:00.000Z',
+          peakValueMilli: 30700,
+        }),
+      }),
+      { authDeps, useCase },
+    );
+    expect(revokedAlertRes.status).toBe(401);
+
+    // 4. Cross-org FacilityAlertIncident isolation + acknowledgment with membershipId & AuditLog
+    const salvageIncidents = await adminRepo.listAlertIncidents(salvageCfoCtx, {
+      status: 'all',
+      limit: 50,
+    });
+    expect(
+      salvageIncidents.some((i) => i.id === alertBody1.incident.id),
+    ).toBe(false);
+
+    await expect(
+      adminRepo.acknowledgeAlertIncident(salvageCfoCtx, {
+        incidentId: alertBody1.incident.id,
+      }),
+    ).rejects.toMatchObject({ code: 'FACILITY_RESOURCE_NOT_FOUND' });
+
+    const acked = await adminRepo.acknowledgeAlertIncident(qapCtx, {
+      incidentId: alertBody1.incident.id,
+      notes: 'Verified cooling fan on',
+    });
+    expect(acked.changed).toBe(true);
+    expect(acked.incident.acknowledgedAt).not.toBeNull();
+    expect(acked.incident.acknowledgedByMembershipId).not.toBeNull();
+    expect(acked.incident.acknowledgedByUserId).toBe(CANNABIS_QAP);
+
+    // CHECK constraint rejects half-acknowledged state (acknowledgedAt set without acknowledgedByMembershipId)
+    await expect(
+      withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE "facility"."FacilityAlertIncident"
+          SET "acknowledgedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3),
+              "acknowledgedByMembershipId" = NULL
+          WHERE "id" = ${alertBody1.incident.id}::uuid
+        `;
+      }),
+    ).rejects.toThrow(/FacilityAlertIncident_ack_pairing_check/i);
+  });
+
+  it('Issue #41: enforces FORCE RLS, immutability triggers, atomic lot deduction + CTLS event on shippedAt, post-allocation hold block, and scoreboard pre-tax rollup as erp_app_user', async () => {
+    const strainId = randomUUID();
+    const flowerLotId = randomUUID();
+    const holdLotId = randomUUID();
+    const now = new Date();
+    const tag = randomUUID().slice(0, 8);
+
+    const qapCtx = {
+      organizationId: CANNABIS_ORG,
+      userId: CANNABIS_QAP,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+    };
+    const salvageCfoCtx = {
+      organizationId: SALVAGE_ORG,
+      userId: CFO_USER,
+      role: UserRole.ARCHITECT_CFO,
+    };
+
+    const qapSession = createAuthSessionContext({
+      userId: CANNABIS_QAP,
+      role: UserRole.CANNABIS_QAP_COMPLIANCE,
+      activeOrganizationId: CANNABIS_ORG,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      aal: 'aal2',
+      mfaEnrolled: true,
+      activeMemberships: [
+        {
+          membershipId: randomUUID(),
+          organizationId: CANNABIS_ORG,
+          organizationSlug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationName: 'Brockville Cannabis',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.CANNABIS_QAP_COMPLIANCE,
+          isDefaultWorkspace: true,
+        },
+      ],
+    });
+
+    // Seed isolated flower lots in CANNABIS_ORG via ownerPrisma (respecting UTC-safe casts)
+    await ownerPrisma.cannabisStrain.create({
+      data: {
+        id: strainId,
+        organizationId: CANNABIS_ORG,
+        name: `Issue41-Strain-${tag}`,
+      },
+    });
+    await ownerPrisma.cannabisLot.createMany({
+      data: [
+        {
+          id: flowerLotId,
+          organizationId: CANNABIS_ORG,
+          lotBarcode: `LOT-I41-FLW-${tag}`,
+          strainId,
+          lotStage: CannabisLotStage.DRIED_FLOWER,
+          pathogenStatus: 'CLEAN',
+          complianceHold: false,
+          qapReleasedAt: now,
+          qapReleasedByUserId: CANNABIS_QAP,
+          releaseProductClass: 'DRIED_CANNABIS',
+          labCoaStorageKey: `${CANNABIS_ORG}/evidence/coa-issue41-flw-${tag}.pdf`,
+          netMassTenthGrams: 10_000n,
+          flowerMassTenthGrams: 9_000n,
+          nonFlowerMassTenthGrams: 1_000n,
+          discreteUnits: 0,
+        },
+        {
+          id: holdLotId,
+          organizationId: CANNABIS_ORG,
+          lotBarcode: `LOT-I41-HLD-${tag}`,
+          strainId,
+          lotStage: CannabisLotStage.DRIED_FLOWER,
+          pathogenStatus: 'CLEAN',
+          complianceHold: false,
+          qapReleasedAt: now,
+          qapReleasedByUserId: CANNABIS_QAP,
+          releaseProductClass: 'DRIED_CANNABIS',
+          labCoaStorageKey: `${CANNABIS_ORG}/evidence/coa-issue41-hld-${tag}.pdf`,
+          netMassTenthGrams: 5_000n,
+          flowerMassTenthGrams: 5_000n,
+          nonFlowerMassTenthGrams: 0n,
+          discreteUnits: 0,
+        },
+      ],
+    });
+
+    const wholesaleService = new WholesaleOrdersService({
+      repository: createPrismaWholesaleOrdersRepository({
+        prisma: runtimePrisma,
+      }),
+      storage: new InMemoryStorageAdapter(),
+    });
+
+    // 1. Create order -> atomic lot deduction
+    const created = await wholesaleService.createOrder(qapSession, {
+      buyerName: `Ontario Buyer ${tag}`,
+      buyerLicenseNumber: `LIC-ON-${tag}`,
+      buyerJurisdiction: 'ON',
+      issueInvoiceImmediately: true,
+      lines: [
+        {
+          cannabisLotId: flowerLotId,
+          lineItemKind: 'BULK_FLOWER',
+          quantityTenthGrams: 2_000n, // 200.0 g @ $2.50/g = $500.00 (50,000 cents)
+          unitPriceCents: 250n,
+        },
+      ],
+    });
+
+    const deductedLot = await ownerPrisma.cannabisLot.findUniqueOrThrow({
+      where: { id: flowerLotId },
+    });
+    expect(deductedLot.netMassTenthGrams).toBe(8_000n);
+
+    // 2. Cross-tenant FORCE RLS isolation from ORG_SALVAGE
+    const crossOrgRows = await withTenantTransaction(
+      runtimePrisma,
+      salvageCfoCtx,
+      async (tx) =>
+        tx.cannabisWholesaleOrder.findMany({
+          where: { id: created.order.id },
+        }),
+    );
+    expect(crossOrgRows).toHaveLength(0);
+
+    // 3. Immutability triggers block DELETE on order and UPDATE/DELETE on lines
+    await expect(
+      withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+        await tx.$executeRaw`
+          DELETE FROM "cannabis"."CannabisWholesaleOrder"
+          WHERE "id" = ${created.order.id}::uuid
+        `;
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      withTenantTransaction(runtimePrisma, qapCtx, async (tx) => {
+        await tx.$executeRaw`
+          UPDATE "cannabis"."CannabisWholesaleOrderLine"
+          SET "unitPriceCents" = 1
+          WHERE "wholesaleOrderId" = ${created.order.id}::uuid
+        `;
+      }),
+    ).rejects.toThrow();
+
+    // 4. Mark shipped -> appends immutable B2B_WHOLESALE_TRANSFER CanonicalInventoryEvent
+    const shipped = await wholesaleService.transitionOrderLifecycle(
+      qapSession,
+      created.order.id,
+      { action: 'MARK_SHIPPED' },
+    );
+    expect(shipped.shippedAt).not.toBeNull();
+
+    const ctlsEvents = await ownerPrisma.canonicalInventoryEvent.findMany({
+      where: {
+        organizationId: CANNABIS_ORG,
+        wholesaleOrderId: created.order.id,
+      },
+    });
+    expect(ctlsEvents).toHaveLength(1);
+    expect(ctlsEvents[0]?.eventType).toBe('B2B_WHOLESALE_TRANSFER');
+    expect(ctlsEvents[0]?.netMassTenthGrams).toBe(-2_000n);
+
+    // 5. Record 50% payment -> PARTIAL -> verify buyout-scoreboard.query.ts pre-tax rollup
+    const totalCents = BigInt(created.order.totalCents);
+    const halfPaidCents = totalCents / 2n;
+    await wholesaleService.recordPayment(qapSession, created.order.id, {
+      amountCents: halfPaidCents,
+      paymentMethod: 'EFT_WIRE',
+      referenceNumber: `EFT-${tag}`,
+      idempotencyKey: `i41-pay-${tag}`,
+    });
+
+    const scoreboardService = new BuyoutScoreboardQueryService({
+      repository: createPrismaScoreboardRepository({ prisma: runtimePrisma }),
+    });
+    const cfoScoreboardSession = createAuthSessionContext({
+      userId: PHASE1A_SEED_IDS.users.architectCfo,
+      activeOrganizationId: PHASE1A_SEED_IDS.orgs.ORG_CANNABIS_NURSERY_PROC,
+      activeOrganizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+      role: UserRole.ARCHITECT_CFO,
+      aal: 'aal2',
+      mfaEnrolled: true,
+      activeMemberships: [
+        {
+          membershipId: PHASE1A_SEED_IDS.memberships.cfoCannabis,
+          organizationId: PHASE1A_SEED_IDS.orgs.ORG_CANNABIS_NURSERY_PROC,
+          organizationName: 'Brockville Cannabis Nursery',
+          organizationSlug: 'brockville-cannabis-nursery',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          role: UserRole.ARCHITECT_CFO,
+          isDefaultWorkspace: false,
+        },
+      ],
+    });
+    await expect(
+      scoreboardService.getScoreboardSnapshot(qapSession),
+    ).rejects.toMatchObject({ code: 'CAPABILITY_FORBIDDEN', status: 403 });
+    const scoreboard = await scoreboardService.getScoreboardSnapshot(
+      cfoScoreboardSession,
+    );
+    expect(scoreboard.actualB2bRevenue.billedPreTaxCadMinor).toBeGreaterThanOrEqual(
+      50_000,
+    );
+    expect(scoreboard.actualB2bRevenue.settledPreTaxCadMinor).toBeGreaterThanOrEqual(
+      25_000,
+    );
+
+    // 6. Post-allocation compliance hold blocks MARK_SHIPPED
+    const heldOrder = await wholesaleService.createOrder(qapSession, {
+      buyerName: `Hold Buyer ${tag}`,
+      buyerLicenseNumber: `LIC-HLD-${tag}`,
+      buyerJurisdiction: 'ON',
+      issueInvoiceImmediately: true,
+      lines: [
+        {
+          cannabisLotId: holdLotId,
+          lineItemKind: 'BULK_FLOWER',
+          quantityTenthGrams: 1_000n,
+          unitPriceCents: 200n,
+        },
+      ],
+    });
+    await ownerPrisma.cannabisLot.update({
+      where: { id: holdLotId },
+      data: { complianceHold: true },
+    });
+    await expect(
+      wholesaleService.transitionOrderLifecycle(
+        qapSession,
+        heldOrder.order.id,
+        { action: 'MARK_SHIPPED' },
       ),
     ).rejects.toThrow();
   });

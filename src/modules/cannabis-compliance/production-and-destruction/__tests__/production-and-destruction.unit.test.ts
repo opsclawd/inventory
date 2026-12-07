@@ -1213,7 +1213,7 @@ describe('Issue #24 (FR-CAN-02 & FR-CAN-03): Production Runs & 3-Stream Destruct
         destructionReason: 'Damaged seal',
         destructionMethod: 'Rendering unusable',
         evidencePhotoStorageKey: uploadedPhoto.storageKey,
-        witnessUserId: HUNTER_USER,
+        witnessUserId: QAP_USER,
       }),
     ).rejects.toMatchObject({
       code: 'DESTRUCTION_DISCRETE_UNITS_REQUIRED',
@@ -1232,7 +1232,7 @@ describe('Issue #24 (FR-CAN-02 & FR-CAN-03): Production Runs & 3-Stream Destruct
       destructionMethod: 'Rendering unusable',
       attestationStatement: 'Witnessed 10 packaged jars rendered unusable per s. 229.',
       evidencePhotoStorageKey: uploadedPhoto.storageKey,
-      witnessUserId: HUNTER_USER,
+      witnessUserId: QAP_USER,
     });
 
     // Partial destruction on remaining bulk extract (1,600 mass -> destroy 600 mass, 15,000 mg THC)

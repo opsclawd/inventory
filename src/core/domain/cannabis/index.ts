@@ -108,3 +108,22 @@ export {
   type CtlsMonthlyReconciliationResult,
   type CtlsReportingClass,
 } from './ctls-and-b300-calculators';
+
+export {
+  CANADIAN_PROVINCE_TERRITORY_CODES,
+  assertWholesaleShipmentLotCompliance,
+  buildWholesaleShipmentCtlsEvents,
+  computeWholesaleOrderPreTaxRevenue,
+  computeWholesalePaymentTransition,
+  evaluateWholesaleOrderAllocation,
+  normalizeCanadianJurisdiction,
+  type ClonePathogenWarning,
+  type EvaluatedWholesaleOrderAllocation,
+  type EvaluatedWholesaleOrderLine,
+  type WholesaleOrderAllocationInput,
+  type WholesaleOrderLineRequest,
+  type WholesaleOrderLotSnapshot,
+  type WholesaleOrderPreTaxRevenue,
+  type WholesalePaymentTransitionResult,
+  type WholesaleShipmentCtlsEventSpec,
+} from './b2b-wholesale-order';

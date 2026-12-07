@@ -13,16 +13,29 @@ import type {
 } from './storage.service';
 
 export {
+  ALLOWED_LOT_PHOTO_MIME_TYPES,
+  ALLOWED_PRESIGNED_UPLOAD_MIME_TYPES,
+  DEFAULT_PRESIGNED_UPLOAD_TTL_SECONDS,
   DEFAULT_PRESIGNED_URL_TTL_SECONDS,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_PDF_UPLOAD_BYTES,
   MAX_PRESIGNED_URL_TTL_SECONDS,
   MIN_PRESIGNED_URL_TTL_SECONDS,
   StorageError,
+  type ConfirmPresignedUploadInput,
+  type ConfirmPresignedUploadResult,
+  type CreatePresignedUploadUrlInput,
+  type CreatePresignedUploadUrlResult,
   type CreatePrivateEvidencePresignedUrlInput,
+  type GetPublicMediaBytesInput,
   type IStoragePort,
+  type PrivateEvidenceUploadDomain,
   type StorageActorContext,
   type StorageAuditContext,
+  type StorageBucketClassification,
   type StorageErrorCode,
   type StorageErrorStatus,
+  type StorageUploadDomain,
   type UploadPrivateEvidenceInput,
   type UploadPrivateEvidenceResult,
   type UploadPublicPartMediaInput,
@@ -44,10 +57,17 @@ export {
   assertValidPublicMediaKey,
   createPrismaStorageSecurityRepository,
   formatValidatedPublicMediaUrl,
+  isStorageUploadDomain,
+  parseScopedStorageKey,
   StorageService,
   validatePresignedUrlTtl,
   validatePublicMediaOrigin,
+  validateUploadMimeAndSize,
+  type CreatePresignedPutParams,
   type CreatePrivatePresignedGetParams,
+  type HeadObjectMetadataParams,
+  type HeadObjectMetadataResult,
+  type ParsedScopedStorageKey,
   type PutPrivateEvidenceParams,
   type PutPublicMediaParams,
   type StorageAuditEventInput,
@@ -66,6 +86,7 @@ export {
 } from './in-memory-storage.adapter';
 
 export {
+  createR2S3Client,
   loadR2StorageConfigFromEnv,
   R2StorageAdapter,
   validateR2StorageConfig,
@@ -74,6 +95,12 @@ export {
   type R2StorageAdapterOptions,
   type R2StorageConfig,
 } from './r2-storage.adapter';
+
+export {
+  handleStoragePresignDownloadGet,
+  handleStoragePresignUploadPost,
+  type StorageRouteDeps,
+} from './storage-route.handlers';
 
 /**
  * Composition options for `createStorageService`.
@@ -132,4 +159,31 @@ export function createStorageService(
     clock: options.clock,
     idGenerator: options.idGenerator,
   });
+}
+
+/**
+ * Lazy `IStoragePort` wrapper that defers R2 configuration validation until a storage
+ * method is actually invoked, so read-only GET endpoints (overview/subledger) succeed
+ * when R2 credentials are not configured while actual uploads/presigns still fail closed.
+ */
+export function createLazyStorageService(
+  options: CreateStorageServiceOptions = {},
+): IStoragePort {
+  let instance: IStoragePort | null = null;
+  const resolve = (): IStoragePort => {
+    if (!instance) {
+      instance = createStorageService(options);
+    }
+    return instance;
+  };
+  return {
+    uploadPublicPartMedia: (input) => resolve().uploadPublicPartMedia(input),
+    uploadPrivateEvidence: (input) => resolve().uploadPrivateEvidence(input),
+    createPrivateEvidencePresignedUrl: (input) =>
+      resolve().createPrivateEvidencePresignedUrl(input),
+    createPresignedUploadUrl: (input) =>
+      resolve().createPresignedUploadUrl(input),
+    confirmPresignedUpload: (input) => resolve().confirmPresignedUpload(input),
+    getPublicMediaBytes: (input) => resolve().getPublicMediaBytes(input),
+  };
 }

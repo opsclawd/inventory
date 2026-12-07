@@ -1,11 +1,16 @@
 import type { PrismaClient } from '@prisma/client';
+import type { IStoragePort } from '@/core/ports/storage.port';
 import {
   type TenantExecutionContext,
   withTenantTransaction,
 } from '@/infrastructure/db/tenant-transaction';
 import { translateTenantContextError } from '@/modules/shared-ops/auth';
+import { createStorageService } from '@/modules/shared-ops/storage';
 import { BuyoutScoreboardQueryService } from './buyout-scoreboard.query';
-import { LotSpecSheetService } from './lot-spec-sheet.generator';
+import {
+  LotSpecSheetService,
+  type LotSpecSheetPhotoLoader,
+} from './lot-spec-sheet.generator';
 import {
   CommercialScoreboardError,
   type ScoreboardCanonicalEventRecord,
@@ -17,6 +22,7 @@ import {
   type ScoreboardRepository,
   type ScoreboardRepositoryData,
   type ScoreboardTx,
+  type ScoreboardWholesaleOrderRecord,
 } from './scoreboard.contracts';
 
 async function resolveRuntimePrisma(
@@ -281,6 +287,43 @@ export function createPrismaScoreboardRepository(options?: {
                 }),
               );
 
+              const wholesaleOrderRows =
+                await prismaTx.cannabisWholesaleOrder.findMany({
+                  where: { organizationId },
+                  include: {
+                    lines: {
+                      select: {
+                        lineItemKind: true,
+                        quantityTenthGrams: true,
+                        quantityDiscreteUnits: true,
+                        lineSubtotalCents: true,
+                      },
+                    },
+                  },
+                  orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                });
+
+              const wholesaleOrders: ScoreboardWholesaleOrderRecord[] =
+                wholesaleOrderRows.map((ord) => ({
+                  id: ord.id.toLowerCase(),
+                  orderNumber: ord.orderNumber,
+                  status: ord.status,
+                  subtotalCents: ord.subtotalCents,
+                  taxCents: ord.taxCents,
+                  totalCents: ord.totalCents,
+                  amountPaidCents: ord.amountPaidCents,
+                  invoicedAt: ord.invoicedAt,
+                  shippedAt: ord.shippedAt,
+                  deliveredToPurchaserAt: ord.deliveredToPurchaserAt,
+                  createdAt: ord.createdAt,
+                  lines: ord.lines.map((line) => ({
+                    lineItemKind: line.lineItemKind,
+                    quantityTenthGrams: line.quantityTenthGrams,
+                    quantityDiscreteUnits: line.quantityDiscreteUnits,
+                    lineSubtotalCents: line.lineSubtotalCents,
+                  })),
+                }));
+
               return {
                 organization,
                 lots,
@@ -288,6 +331,7 @@ export function createPrismaScoreboardRepository(options?: {
                 canonicalEvents,
                 labCoaRecords,
                 expenses,
+                wholesaleOrders,
               };
             },
 
@@ -488,10 +532,32 @@ export function createBuyoutScoreboardQueryService(options?: {
 export function createLotSpecSheetService(options?: {
   readonly prisma?: PrismaClient;
   readonly publicMediaOrigin?: string;
+  readonly storage?: IStoragePort;
+  readonly photoLoader?: LotSpecSheetPhotoLoader;
 }): LotSpecSheetService {
   const repository = createPrismaScoreboardRepository(options);
+  let lazyStorage: IStoragePort | undefined = options?.storage;
+
+  const photoLoader: LotSpecSheetPhotoLoader =
+    options?.photoLoader ??
+    (async (params) => {
+      try {
+        if (!lazyStorage) {
+          lazyStorage = createStorageService();
+        }
+        return await lazyStorage.getPublicMediaBytes({
+          actor: params.session,
+          organizationId: params.organizationId,
+          storageKey: params.storageKey,
+        });
+      } catch {
+        return null;
+      }
+    });
+
   return new LotSpecSheetService({
     repository,
     publicMediaOrigin: options?.publicMediaOrigin,
+    photoLoader,
   });
 }

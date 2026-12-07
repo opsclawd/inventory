@@ -180,7 +180,7 @@ describe.runIf(HAS_TEST_DATABASE_URL)(
             id: hunterMemId,
             organizationId: orgId,
             userId: hunterId,
-            role: UserRole.HUNTER_MECHANIC,
+            role: UserRole.NURSERY_CULTIVATION_TECH,
             isDefaultWorkspace: false,
             isActive: true,
           },

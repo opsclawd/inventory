@@ -34,7 +34,8 @@ export type FacilityOsErrorCode =
   | 'FACILITY_VALIDATION_ERROR'
   | 'FACILITY_SITE_FORBIDDEN'
   | 'FACILITY_RESOURCE_NOT_FOUND'
-  | 'IDEMPOTENCY_KEY_CONFLICT';
+  | 'IDEMPOTENCY_KEY_CONFLICT'
+  | 'EDGE_TOKEN_ALREADY_REVOKED';
 
 export type FacilityOsErrorStatus = 400 | 403 | 404 | 409;
 
@@ -45,6 +46,7 @@ const FACILITY_OS_ERROR_STATUS: Readonly<
   FACILITY_SITE_FORBIDDEN: 403,
   FACILITY_RESOURCE_NOT_FOUND: 404,
   IDEMPOTENCY_KEY_CONFLICT: 409,
+  EDGE_TOKEN_ALREADY_REVOKED: 409,
 };
 
 /**
@@ -154,6 +156,8 @@ function toIncidentView(row: {
   triggeredAt: Date;
   peakValueMilli: number;
   acknowledgedByUserId: string | null;
+  acknowledgedAt: Date | null;
+  acknowledgedByMembershipId: string | null;
   resolvedAt: Date | null;
   notes: string | null;
   createdAt: Date;
@@ -169,6 +173,10 @@ function toIncidentView(row: {
     peakValueMilli: row.peakValueMilli,
     acknowledgedByUserId: row.acknowledgedByUserId
       ? row.acknowledgedByUserId.toLowerCase()
+      : null,
+    acknowledgedAt: row.acknowledgedAt,
+    acknowledgedByMembershipId: row.acknowledgedByMembershipId
+      ? row.acknowledgedByMembershipId.toLowerCase()
       : null,
     resolvedAt: row.resolvedAt,
     notes: row.notes,
@@ -472,6 +480,8 @@ export class FacilityOsRepository
             triggeredAt: Date;
             peakValueMilli: number;
             acknowledgedByUserId: string | null;
+            acknowledgedAt: Date | null;
+            acknowledgedByMembershipId: string | null;
             resolvedAt: Date | null;
             notes: string | null;
             createdAt: Date;
@@ -512,6 +522,8 @@ export class FacilityOsRepository
             "triggeredAt",
             "peakValueMilli",
             "acknowledgedByUserId"::text AS "acknowledgedByUserId",
+            "acknowledgedAt",
+            "acknowledgedByMembershipId"::text AS "acknowledgedByMembershipId",
             "resolvedAt",
             "notes",
             "createdAt"

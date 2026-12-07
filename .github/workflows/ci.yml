@@ -113,3 +113,78 @@ jobs:
           DATABASE_URL: postgresql://erp_app_user:erp_app_test_pw@localhost:5432/salvage_erp_test?pgbouncer=true
           TEST_DATABASE_URL: postgresql://erp_app_user:erp_app_test_pw@localhost:5432/salvage_erp_test?pgbouncer=true
         run: pnpm test
+
+  review-pack:
+    name: PR Review Pack (System Map, Invariant Matrix & Mobile UI Slideshow)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: salvage_erp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d salvage_erp_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/salvage_erp_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium --with-deps
+
+      - name: Generate Prisma client, migrate & seed local Postgres
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/salvage_erp_test
+          PGPASSWORD: postgres
+        run: |
+          pnpm db:generate
+          pnpm db:migrate
+          psql -h localhost -U postgres -d salvage_erp_test -v ON_ERROR_STOP=1 -c "ALTER ROLE erp_app_user WITH PASSWORD 'erp_app_test_pw';"
+          DATABASE_URL="postgresql://erp_app_user:erp_app_test_pw@localhost:5432/salvage_erp_test?pgbouncer=true" pnpm db:seed
+
+      - name: Run full review pack (System Map, Invariant Matrix & Mobile UI Slideshow)
+        env:
+          DATABASE_URL: postgresql://erp_app_user:erp_app_test_pw@localhost:5432/salvage_erp_test?pgbouncer=true
+          TEST_DATABASE_URL: postgresql://erp_app_user:erp_app_test_pw@localhost:5432/salvage_erp_test?pgbouncer=true
+        run: pnpm review:pack
+
+      - name: Upload Mobile UI Slideshow & Invariant Matrix artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-review-pack
+          path: |
+            review-pack/ui-slideshow.html
+            review-pack/INVARIANT-MATRIX.md
+            review-pack/route-security-matrix.md
+            docs/SYSTEM-MAP.md
+          retention-days: 14

@@ -1417,27 +1417,33 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       });
       const specService = new LotSpecSheetService({ repository: fakeRepo });
 
-      // 1. Valid QAP read on /api/cannabis/scoreboard
+      // 1. Valid ARCHITECT_CFO read on /api/cannabis/scoreboard (QAP is denied buyout financials)
+      const cfoSession = makeSession({ role: UserRole.ARCHITECT_CFO });
       const qapSession = makeSession({ role: UserRole.CANNABIS_QAP_COMPLIANCE });
       const okRes = await handleCannabisScoreboardGet(
         new Request('http://localhost/api/cannabis/scoreboard?cutoffDate=2027-10-31'),
-        { resolveSession: async () => qapSession, service: queryService },
+        { resolveSession: async () => cfoSession, service: queryService },
       );
       expect(okRes.status).toBe(200);
       expect(okRes.headers.get('cache-control')).toBe(
         'private, no-store, max-age=0',
       );
+      const qapDeniedScoreboardRes = await handleCannabisScoreboardGet(
+        new Request('http://localhost/api/cannabis/scoreboard?cutoffDate=2027-10-31'),
+        { resolveSession: async () => qapSession, service: queryService },
+      );
+      expect(qapDeniedScoreboardRes.status).toBe(403);
 
       // 2. Invalid date & unknown param -> 400
       const badDateRes = await handleCannabisScoreboardGet(
         new Request('http://localhost/api/cannabis/scoreboard?cutoffDate=2027-02-30'),
-        { resolveSession: async () => qapSession, service: queryService },
+        { resolveSession: async () => cfoSession, service: queryService },
       );
       expect(badDateRes.status).toBe(400);
 
       const unknownParamRes = await handleCannabisScoreboardGet(
         new Request('http://localhost/api/cannabis/scoreboard?foo=bar'),
-        { resolveSession: async () => qapSession, service: queryService },
+        { resolveSession: async () => cfoSession, service: queryService },
       );
       expect(unknownParamRes.status).toBe(400);
 
@@ -1463,7 +1469,7 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       );
       expect(techRes.status).toBe(403);
 
-      // 4. Spec sheet PDF download returns application/pdf + inline Content-Disposition
+      // 4. Spec sheet PDF download returns application/pdf + inline Content-Disposition for QAP/CFO
       const pdfRes = await handleCannabisLotSpecSheetGet(
         new Request(`http://localhost/api/cannabis/lots/${lotId}/spec-sheet`),
         lotId,
@@ -1476,19 +1482,18 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
       );
       expect(pdfRes.headers.get('x-spec-sheet-status')).toBe('RELEASED');
 
-      // 5. HUNTER_MECHANIC with active cannabis membership can read released spec sheet,
-      //    but is denied ?draft=true (403 CAPABILITY_FORBIDDEN)
+      // 5. HUNTER_MECHANIC is denied cannabis spec sheet & scoreboard routes (403 CAPABILITY_FORBIDDEN)
       const hunterSession = makeSession({
         userId: HUNTER_USER_ID,
         role: UserRole.HUNTER_MECHANIC,
         aal: 'aal1',
       });
-      const hunterOk = await handleCannabisLotSpecSheetGet(
+      const hunterDenied = await handleCannabisLotSpecSheetGet(
         new Request(`http://localhost/api/cannabis/lots/${lotId}/spec-sheet`),
         lotId,
         { resolveSession: async () => hunterSession, service: specService },
       );
-      expect(hunterOk.status).toBe(200);
+      expect(hunterDenied.status).toBe(403);
 
       const hunterDraftDenied = await handleCannabisLotSpecSheetGet(
         new Request(
@@ -1510,6 +1515,233 @@ describe('Issue #26 — Commercial Scoreboard & Wholesale Lot Spec Sheet Unit Su
         },
       );
       expect(unauthRes.status).toBe(401);
+    });
+
+    it('accepts {orgId}/lot-photos/{lotId}/{uuid} URLs, rejects private domains, and embeds JPEG XObjects into PDF', async () => {
+      const lotId = '88888888-8888-4888-8888-888888888888';
+      const photoUuid = '99999999-9999-4999-8999-999999999999';
+      const lotPhotoUrl = `https://media.example.com/${ORG_ID}/lot-photos/${lotId}/${photoUuid}`;
+
+      expect(
+        validatePublicMacroPhotoUrls([lotPhotoUrl], ORG_ID, {
+          publicMediaOrigin: 'https://media.example.com',
+        }),
+      ).toEqual([lotPhotoUrl]);
+
+      expect(() =>
+        validatePublicMacroPhotoUrls(
+          [`https://media.example.com/${ORG_ID}/coa/${lotId}/${photoUuid}`],
+          ORG_ID,
+          { publicMediaOrigin: 'https://media.example.com' },
+        ),
+      ).toThrow(CommercialScoreboardError);
+
+      const { default: sharpLib } = await import('sharp');
+      const pngBytes = new Uint8Array(
+        await sharpLib({
+          create: {
+            width: 32,
+            height: 24,
+            channels: 3,
+            background: { r: 24, g: 120, b: 64 },
+          },
+        })
+          .png()
+          .toBuffer(),
+      );
+
+      const releasedLot = makeLot({
+        id: lotId,
+        lotBarcode: 'LOT-2027-PHOTO',
+        macroPhotoUrls: [lotPhotoUrl],
+      });
+      const coa = makeCoa({
+        id: 'coa-photo-1',
+        cannabisLotId: lotId,
+        coaStorageKey: `${ORG_ID}/coa/${lotId}/${photoUuid}`,
+      });
+      const org = makeOrg();
+      const fakeRepo: ScoreboardRepository = {
+        async withTenantTransaction(_ctx, fn) {
+          return fn({
+            async loadScoreboardData() {
+              return {
+                organization: org,
+                lots: [releasedLot],
+                productionRuns: [],
+                canonicalEvents: [],
+                labCoaRecords: [coa],
+                expenses: [],
+              };
+            },
+            async loadLotSpecSheetSource() {
+              return {
+                organization: org,
+                lot: releasedLot,
+                latestCoa: coa,
+                harvestChopAt: new Date('2027-05-01T10:00:00.000Z'),
+                cureCompletedAt: new Date('2027-05-12T10:00:00.000Z'),
+              };
+            },
+          });
+        },
+      };
+
+      let loaderCalls = 0;
+      const specService = new LotSpecSheetService({
+        repository: fakeRepo,
+        publicMediaOrigin: 'https://media.example.com',
+        photoLoader: async ({ storageKey }) => {
+          loaderCalls += 1;
+          expect(storageKey).toBe(`${ORG_ID}/lot-photos/${lotId}/${photoUuid}`);
+          return pngBytes;
+        },
+      });
+
+      const qapSession = makeSession({
+        userId: QAP_USER_ID,
+        role: UserRole.CANNABIS_QAP_COMPLIANCE,
+        aal: 'aal2',
+      });
+      const sheet = await specService.generateForLot(qapSession, { lotId });
+      expect(loaderCalls).toBe(1);
+
+      const pdfText = Buffer.from(sheet.pdfBytes).toString('latin1');
+      expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+      expect(pdfText).toContain('/Subtype /Image');
+      expect(pdfText).toContain('/Filter /DCTDecode');
+      expect(pdfText).toContain('/Im1 Do');
+
+      const doc = await pdfjs.getDocument({
+        data: sheet.pdfBytes,
+        verbosity: 0,
+      }).promise;
+      expect(doc.numPages).toBe(1);
+    });
+  });
+
+  describe('Issue #41 Actual B2B Wholesale Revenue Rollup', () => {
+    it('rolls up net pre-tax billed & pro-rata settled revenue excluding HST, DRAFT, and VOIDED orders', async () => {
+      const policy = await new JsonPolicyConfigAdapter({
+        readOrganizationPolicy: async (organizationId) => ({
+          organizationId,
+          slug: 'ORG_CANNABIS_NURSERY_PROC',
+          organizationType: OrganizationType.CANNABIS_NURSERY_AND_PROCESSING,
+          policyConfigJson: null,
+        }),
+      }).getPolicyForOrg(ORG_ID);
+      const snapshot = computeBuyoutScoreboardSnapshot({
+        accessMode: 'FULL',
+        policy,
+        data: {
+          organization: makeOrg(),
+          lots: [],
+          productionRuns: [],
+          canonicalEvents: [],
+          labCoaRecords: [],
+          expenses: [],
+          wholesaleOrders: [
+            {
+              id: 'ord-draft',
+              orderNumber: 'B2B-BROCK-2026-0001',
+              status: 'DRAFT',
+              subtotalCents: 50_000n,
+              taxCents: 6_500n,
+              totalCents: 56_500n,
+              amountPaidCents: 0n,
+              invoicedAt: null,
+              shippedAt: null,
+              deliveredToPurchaserAt: null,
+              createdAt: new Date('2026-06-05T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'BULK_FLOWER',
+                  quantityTenthGrams: 1000n,
+                  quantityDiscreteUnits: 0,
+                  lineSubtotalCents: 50_000n,
+                },
+              ],
+            },
+            {
+              id: 'ord-void',
+              orderNumber: 'B2B-BROCK-2026-0002',
+              status: 'VOIDED',
+              subtotalCents: 40_000n,
+              taxCents: 5_200n,
+              totalCents: 45_200n,
+              amountPaidCents: 0n,
+              invoicedAt: new Date('2026-06-06T12:00:00Z'),
+              shippedAt: null,
+              deliveredToPurchaserAt: null,
+              createdAt: new Date('2026-06-06T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'CLONE',
+                  quantityTenthGrams: 0n,
+                  quantityDiscreteUnits: 20,
+                  lineSubtotalCents: 40_000n,
+                },
+              ],
+            },
+            {
+              id: 'ord-partial-pre',
+              orderNumber: 'B2B-BROCK-2026-0003',
+              status: 'PARTIAL',
+              subtotalCents: 100_000n, // $1,000.00 pre-tax
+              taxCents: 13_000n, // $130.00 HST (excluded)
+              totalCents: 113_000n,
+              amountPaidCents: 56_500n, // 50% settled -> $500.00 pre-tax
+              invoicedAt: new Date('2026-06-10T12:00:00Z'),
+              shippedAt: new Date('2026-06-11T12:00:00Z'),
+              deliveredToPurchaserAt: new Date('2026-06-12T12:00:00Z'),
+              createdAt: new Date('2026-06-10T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'BULK_FLOWER',
+                  quantityTenthGrams: 4000n,
+                  quantityDiscreteUnits: 0,
+                  lineSubtotalCents: 100_000n,
+                },
+              ],
+            },
+            {
+              id: 'ord-paid-pre',
+              orderNumber: 'B2B-BROCK-2026-0004',
+              status: 'PAID',
+              subtotalCents: 30_000n, // $300.00 pre-tax clones
+              taxCents: 1_500n, // 5% AB GST (excluded)
+              totalCents: 31_500n,
+              amountPaidCents: 31_500n,
+              invoicedAt: new Date('2026-06-13T12:00:00Z'),
+              shippedAt: new Date('2026-06-14T12:00:00Z'),
+              deliveredToPurchaserAt: null,
+              createdAt: new Date('2026-06-13T12:00:00Z'),
+              lines: [
+                {
+                  lineItemKind: 'CLONE',
+                  quantityTenthGrams: 0n,
+                  quantityDiscreteUnits: 20,
+                  lineSubtotalCents: 30_000n,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      expect(snapshot.actualB2bRevenue.orderCount).toBe(2);
+      expect(snapshot.actualB2bRevenue.billedPreTaxCadMinor).toBe(130_000);
+      expect(snapshot.actualB2bRevenue.settledPreTaxCadMinor).toBe(80_000);
+      expect(snapshot.actualB2bRevenue.outstandingPreTaxCadMinor).toBe(50_000);
+      expect(snapshot.actualB2bRevenue.billedTaxExcludedCadMinor).toBe(14_500);
+      expect(snapshot.actualB2bRevenue.flowerBilledPreTaxCadMinor).toBe(100_000);
+      expect(snapshot.actualB2bRevenue.cloneBilledPreTaxCadMinor).toBe(30_000);
+      expect(snapshot.buyoutUnderwriting.actualBilledPreTaxRevenueCadMinor).toBe(
+        130_000,
+      );
+      expect(
+        snapshot.buyoutUnderwriting.actualSettledPreTaxRevenueCadMinor,
+      ).toBe(80_000);
     });
   });
 });
