@@ -33,8 +33,8 @@ import type {
 } from '@/modules/dismantling/part-strip/part-strip.contracts';
 import { translateTenantContextError } from '@/modules/shared-ops/auth';
 import {
+  createLazyStorageService,
   createPrismaStorageSecurityRepository,
-  createStorageService,
 } from '@/modules/shared-ops/storage';
 import {
   type ActiveOrgMemberRecord,
@@ -967,7 +967,7 @@ function resolveProductionStorage(options?: {
   if (options?.storage) {
     return options.storage;
   }
-  return createStorageService({
+  return createLazyStorageService({
     securityRepository: createPrismaStorageSecurityRepository({
       prisma: options?.prisma,
     }),

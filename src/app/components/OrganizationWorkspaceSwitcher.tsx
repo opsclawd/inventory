@@ -44,15 +44,18 @@ export function OrganizationWorkspaceSwitcher({
       aria-label="Organization Workspace Switcher"
       data-testid="organization-workspace-switcher"
       data-active-organization-id={activeOrgId}
+      style={{ maxWidth: '100%' }}
     >
       <ul
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           alignItems: 'center',
           gap: '0.5rem',
           listStyle: 'none',
           margin: 0,
           padding: 0,
+          maxWidth: '100%',
         }}
       >
         {session.activeMemberships.map((membership) => {
@@ -62,7 +65,7 @@ export function OrganizationWorkspaceSwitcher({
 
           if (isCurrent) {
             return (
-              <li key={membership.organizationId}>
+              <li key={membership.organizationId} style={{ maxWidth: '100%' }}>
                 <span
                   aria-current="page"
                   data-active="true"
@@ -74,14 +77,18 @@ export function OrganizationWorkspaceSwitcher({
                     justifyContent: 'center',
                     minHeight: '56px',
                     minWidth: '56px',
-                    padding: '0 16px',
+                    maxWidth: '100%',
+                    padding: '6px 14px',
                     backgroundColor: '#1D4ED8',
                     color: '#FFFFFF',
                     border: '2px solid #93C5FD',
                     borderRadius: '8px',
                     fontSize: '15px',
                     fontWeight: 800,
-                    whiteSpace: 'nowrap',
+                    textAlign: 'center',
+                    whiteSpace: 'normal',
+                    overflowWrap: 'anywhere',
+                    boxSizing: 'border-box',
                   }}
                 >
                   [{label}]
@@ -91,7 +98,7 @@ export function OrganizationWorkspaceSwitcher({
           }
 
           return (
-            <li key={membership.organizationId}>
+            <li key={membership.organizationId} style={{ maxWidth: '100%' }}>
               <form action={action}>
                 <input
                   type="hidden"
@@ -109,7 +116,8 @@ export function OrganizationWorkspaceSwitcher({
                     justifyContent: 'center',
                     minHeight: '56px',
                     minWidth: '56px',
-                    padding: '0 16px',
+                    maxWidth: '100%',
+                    padding: '6px 14px',
                     backgroundColor: '#1E293B',
                     color: '#FFFFFF',
                     border: '2px solid #94A3B8',
@@ -117,7 +125,10 @@ export function OrganizationWorkspaceSwitcher({
                     fontSize: '15px',
                     fontWeight: 700,
                     cursor: 'pointer',
-                    whiteSpace: 'nowrap',
+                    textAlign: 'center',
+                    whiteSpace: 'normal',
+                    overflowWrap: 'anywhere',
+                    boxSizing: 'border-box',
                   }}
                 >
                   [{label}]

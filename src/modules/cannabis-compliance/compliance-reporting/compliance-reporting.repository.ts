@@ -16,8 +16,8 @@ import {
 } from '@/infrastructure/db/tenant-transaction';
 import { translateTenantContextError } from '@/modules/shared-ops/auth';
 import {
+  createLazyStorageService,
   createPrismaStorageSecurityRepository,
-  createStorageService,
 } from '@/modules/shared-ops/storage';
 import {
   type ComplianceCanonicalEventRecord,
@@ -754,7 +754,7 @@ export function createLabCoaAndReleaseUseCase(options?: {
 }): LabCoaAndReleaseUseCase {
   const storage =
     options?.storage ??
-    createStorageService({
+    createLazyStorageService({
       securityRepository: createPrismaStorageSecurityRepository({
         prisma: options?.prisma,
       }),

@@ -119,33 +119,33 @@ E-->9
 | `/api/admin/users/[membershipId]` | PATCH | `AAL2` | ARCHITECT_CFO | Yes (`withTenantTransaction`) |
 | `/api/admin/users` | GET, POST | `AAL2` | ARCHITECT_CFO | Yes (`withTenantTransaction`) |
 | `/api/auth/logout` | POST | `PUBLIC` | Public | No |
-| `/api/auth/mfa/sync` | POST | `AAL1` | ARCHITECT_CFO | Bootstrap (`withAuthBootstrapTransaction`) |
-| `/api/cannabis/compliance/coa` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/compliance/ctls` | GET, POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/destruction` | GET, POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/lots/[lotId]/spec-sheet` | GET | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/orders/[orderId]/manifest` | GET, POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/orders/[orderId]/payments` | POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/orders/[orderId]` | GET, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/orders` | GET, POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/auth/mfa/sync` | POST | `AAL1` | Authenticated org member | Bootstrap (`withAuthBootstrapTransaction`) |
+| `/api/cannabis/compliance/coa` | GET, POST, PATCH | `GET: AAL1; POST: AAL1; PATCH: AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/cannabis/compliance/ctls` | GET, POST | `GET: AAL1; POST: AAL2` | **GET:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC; **POST:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/cannabis/destruction` | GET, POST | `GET: AAL1 / AAL2; POST: AAL2` | **GET:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH; **POST:** ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/cannabis/lots/[lotId]/spec-sheet` | GET | `AAL1` | Authenticated org member | Yes (`withTenantTransaction`) |
+| `/api/cannabis/orders/[orderId]/manifest` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/cannabis/orders/[orderId]/payments` | POST | `AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/cannabis/orders/[orderId]` | GET, PATCH | `GET: AAL1; PATCH: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/cannabis/orders` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/cannabis/production` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/cannabis/propagation` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
-| `/api/cannabis/scoreboard` | GET | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/edge/alerts` | POST | `EDGE_GATEWAY` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, EDGE_GATEWAY, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/edge/rollups` | POST | `EDGE_GATEWAY` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, EDGE_GATEWAY, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/facility/alert-incidents/[incidentId]/acknowledge` | POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/facility/alert-incidents` | GET | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/facility/edge-tokens/[tokenId]/revoke` | POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/facility/edge-tokens/[tokenId]/rotate` | POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/facility/edge-tokens` | GET, POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/cannabis/propagation` | GET, POST, PATCH | `GET: AAL1; POST: AAL1; PATCH: AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/cannabis/scoreboard` | GET | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC | Yes (`withTenantTransaction`) |
+| `/api/edge/alerts` | POST | `EDGE_GATEWAY` | EDGE_GATEWAY | Yes (`withTenantTransaction`) |
+| `/api/edge/rollups` | POST | `EDGE_GATEWAY` | EDGE_GATEWAY | Yes (`withTenantTransaction`) |
+| `/api/facility/alert-incidents/[incidentId]/acknowledge` | POST | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/facility/alert-incidents` | GET | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/facility/edge-tokens/[tokenId]/revoke` | POST | `AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/facility/edge-tokens/[tokenId]/rotate` | POST | `AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
+| `/api/facility/edge-tokens` | GET, POST | `GET: AAL1; POST: AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE | Yes (`withTenantTransaction`) |
 | `/api/health` | GET | `PUBLIC` | Public | No (bare `SELECT 1`) |
-| `/api/marketplace/local-ad-payload/[sku]` | GET, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, HUNTER_MECHANIC | Yes (`withTenantTransaction`) |
-| `/api/salvage/checkout/domestic` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/salvage/parts` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/salvage/syndication/ebay-csv` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, HUNTER_MECHANIC | Yes (`withTenantTransaction`) |
-| `/api/salvage/vehicles` | GET, POST | `AAL1 / AAL2` | ARCHITECT_CFO, ONTARIO_STRIPPER, TRINIDAD_VAULT_ADMIN | Yes (`withTenantTransaction`) |
+| `/api/marketplace/local-ad-payload/[sku]` | GET, PATCH | `AAL1` | ARCHITECT_CFO, HUNTER_MECHANIC | Yes (`withTenantTransaction`) |
+| `/api/salvage/checkout/domestic` | GET, POST, PATCH | `GET: AAL1 / AAL2; POST: AAL2; PATCH: AAL2` | **GET:** ARCHITECT_CFO, HUNTER_MECHANIC; **POST:** ARCHITECT_CFO, HUNTER_MECHANIC; **PATCH:** ARCHITECT_CFO | Yes (`withTenantTransaction`) |
+| `/api/salvage/parts` | GET, POST, PATCH | `AAL1` | ARCHITECT_CFO, HUNTER_MECHANIC, ONTARIO_STRIPPER | Yes (`withTenantTransaction`) |
+| `/api/salvage/syndication/ebay-csv` | GET, POST, PATCH | `AAL1` | **GET:** ARCHITECT_CFO, HUNTER_MECHANIC; **POST:** ARCHITECT_CFO; **PATCH:** ARCHITECT_CFO | Yes (`withTenantTransaction`) |
+| `/api/salvage/vehicles` | GET, POST | `GET: AAL1; POST: AAL1 / AAL2` | **GET:** ARCHITECT_CFO; **POST:** ARCHITECT_CFO, HUNTER_MECHANIC | Yes (`withTenantTransaction`) |
 | `/api/shared/expenses` | GET, POST, PATCH | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH, ONTARIO_STRIPPER, TRINIDAD_VAULT_ADMIN | Yes (`withTenantTransaction`) |
-| `/api/shared/labels/sheet` | GET, POST | `AAL2` | ARCHITECT_CFO | Yes (`withTenantTransaction`) |
-| `/api/storage/presign-download` | GET | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
-| `/api/storage/presign-upload` | POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, NURSERY_CULTIVATION_TECH | Yes (`withTenantTransaction`) |
+| `/api/shared/labels/sheet` | GET, POST | `AAL1` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH, ONTARIO_STRIPPER | Yes (`withTenantTransaction`) |
+| `/api/storage/presign-download` | GET | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH, ONTARIO_STRIPPER, TRINIDAD_VAULT_ADMIN | Yes (`withTenantTransaction`) |
+| `/api/storage/presign-upload` | POST | `AAL1 / AAL2` | ARCHITECT_CFO, CANNABIS_QAP_COMPLIANCE, HUNTER_MECHANIC, NURSERY_CULTIVATION_TECH, TRINIDAD_VAULT_ADMIN | Yes (`withTenantTransaction`) |
 | `/auth/callback` | GET | `PUBLIC` | Public | No |

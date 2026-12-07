@@ -32,10 +32,13 @@ export function AppShellHeader({
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '12px',
-        padding: '12px 20px',
+        padding: '12px 16px',
         backgroundColor: '#0F172A',
         color: '#FFFFFF',
         borderBottom: '3px solid #334155',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
+        overflowX: 'hidden',
       }}
     >
       <div
@@ -44,6 +47,8 @@ export function AppShellHeader({
           flexWrap: 'wrap',
           alignItems: 'center',
           gap: '12px',
+          minWidth: 0,
+          maxWidth: '100%',
         }}
       >
         <Link
@@ -130,6 +135,8 @@ export function AppShellHeader({
           flexWrap: 'wrap',
           alignItems: 'center',
           gap: '12px',
+          minWidth: 0,
+          maxWidth: '100%',
         }}
       >
         {session ? (
@@ -140,13 +147,16 @@ export function AppShellHeader({
                 display: 'inline-flex',
                 alignItems: 'center',
                 minHeight: '56px',
-                padding: '0 14px',
+                maxWidth: '100%',
+                padding: '6px 14px',
                 backgroundColor: '#1E293B',
                 color: '#F8FAFC',
                 border: '1px solid #475569',
                 borderRadius: '8px',
                 fontSize: '14px',
                 fontWeight: 700,
+                overflowWrap: 'anywhere',
+                boxSizing: 'border-box',
               }}
             >
               <span>

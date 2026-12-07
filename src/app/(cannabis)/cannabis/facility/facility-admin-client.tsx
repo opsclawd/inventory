@@ -46,6 +46,7 @@ function formatDateTime(iso: string | null): string {
     return iso;
   }
   return d.toLocaleString('en-CA', {
+    timeZone: 'America/Toronto',
     year: 'numeric',
     month: 'short',
     day: '2-digit',

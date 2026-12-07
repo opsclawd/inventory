@@ -18,8 +18,8 @@ import {
 import { translateTenantContextError } from '@/modules/shared-ops/auth';
 import { LocationZoningService } from '@/modules/shared-ops/locations-qr/location-zoning.service';
 import {
+  createLazyStorageService,
   createPrismaStorageSecurityRepository,
-  createStorageService,
 } from '@/modules/shared-ops/storage';
 import { DestructionUseCase } from './destruction.use-case';
 import {
@@ -1517,7 +1517,7 @@ export function createDestructionUseCase(options?: {
 }): DestructionUseCase {
   const storage =
     options?.storage ??
-    createStorageService({
+    createLazyStorageService({
       securityRepository: createPrismaStorageSecurityRepository({
         prisma: options?.prisma,
       }),

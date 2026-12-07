@@ -160,3 +160,30 @@ export function createStorageService(
     idGenerator: options.idGenerator,
   });
 }
+
+/**
+ * Lazy `IStoragePort` wrapper that defers R2 configuration validation until a storage
+ * method is actually invoked, so read-only GET endpoints (overview/subledger) succeed
+ * when R2 credentials are not configured while actual uploads/presigns still fail closed.
+ */
+export function createLazyStorageService(
+  options: CreateStorageServiceOptions = {},
+): IStoragePort {
+  let instance: IStoragePort | null = null;
+  const resolve = (): IStoragePort => {
+    if (!instance) {
+      instance = createStorageService(options);
+    }
+    return instance;
+  };
+  return {
+    uploadPublicPartMedia: (input) => resolve().uploadPublicPartMedia(input),
+    uploadPrivateEvidence: (input) => resolve().uploadPrivateEvidence(input),
+    createPrivateEvidencePresignedUrl: (input) =>
+      resolve().createPrivateEvidencePresignedUrl(input),
+    createPresignedUploadUrl: (input) =>
+      resolve().createPresignedUploadUrl(input),
+    confirmPresignedUpload: (input) => resolve().confirmPresignedUpload(input),
+    getPublicMediaBytes: (input) => resolve().getPublicMediaBytes(input),
+  };
+}

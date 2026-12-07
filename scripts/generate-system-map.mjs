@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -141,21 +142,40 @@ async function parsePrismaInventory() {
 }
 
 /**
- * Parse rbac-matrix.ts to map capability IDs to allowed roles and requiresAal2.
+ * Parse rbac-matrix.ts to map capability IDs -> allowed roles, requiresAal2, base FR mapping, and role->orgTypes.
  */
 async function parseRbacMetadata() {
   const rbacPath = path.join(ROOT_DIR, 'src', 'modules', 'shared-ops', 'auth', 'rbac-matrix.ts');
   const content = await fs.readFile(rbacPath, 'utf8');
 
   const capAal2 = new Map();
+  const capOrgTypes = new Map();
   const capMetaBlock = content.match(/export const CAPABILITY_METADATA[\s\S]*?=\s*\{([\s\S]*?)\n\};/);
   if (capMetaBlock) {
     const entryRegex = /'([A-Za-z0-9_:-]+)':\s*\{([\s\S]*?)\}/g;
     let m;
     while ((m = entryRegex.exec(capMetaBlock[1])) !== null) {
       const capId = m[1];
-      const requiresAal2 = /requiresAal2:\s*true/.test(m[2]);
-      capAal2.set(capId, requiresAal2);
+      capAal2.set(capId, /requiresAal2:\s*true/.test(m[2]));
+      const orgTypes = [...m[2].matchAll(/OrganizationType\.([A-Z_]+)/g)].map((x) => x[1]);
+      capOrgTypes.set(capId, new Set(orgTypes));
+    }
+  }
+
+  const baseFrPrimary = new Map();
+  const baseFrBlock = content.match(/BASE_FR_PRIMARY_CAPABILITY[\s\S]*?=\s*\{([\s\S]*?)\n\};/);
+  if (baseFrBlock) {
+    for (const m of baseFrBlock[1].matchAll(/'([A-Za-z0-9_-]+)':\s*'([A-Za-z0-9_:-]+)'/g)) {
+      baseFrPrimary.set(m[1], m[2]);
+    }
+  }
+
+  const roleAllowedOrgs = new Map();
+  const roleOrgBlock = content.match(/ROLE_ALLOWED_ORGANIZATION_TYPES[\s\S]*?=\s*\{([\s\S]*?)\n\};/);
+  if (roleOrgBlock) {
+    for (const m of roleOrgBlock[1].matchAll(/\[UserRole\.([A-Z0-9_]+)\]:\s*\[([\s\S]*?)\]/g)) {
+      const orgs = [...m[2].matchAll(/OrganizationType\.([A-Z_]+)/g)].map((x) => x[1]);
+      roleAllowedOrgs.set(m[1], new Set(orgs));
     }
   }
 
@@ -174,7 +194,29 @@ async function parseRbacMetadata() {
     }
   }
 
-  return { capAal2, capRoles };
+  function resolveCap(rawCap) {
+    if (capAal2.has(rawCap)) return rawCap;
+    return baseFrPrimary.get(rawCap) ?? rawCap;
+  }
+
+  function rolesForCapability(rawCap, routeOrgFilter) {
+    const cap = resolveCap(rawCap);
+    const roles = capRoles.get(cap) ?? new Set();
+    const result = new Set();
+    for (const role of roles) {
+      if (!routeOrgFilter) {
+        result.add(role);
+      } else {
+        const allowed = roleAllowedOrgs.get(role);
+        if (!allowed || allowed.has(routeOrgFilter)) {
+          result.add(role);
+        }
+      }
+    }
+    return { cap, requiresAal2: capAal2.get(cap) === true, roles: result };
+  }
+
+  return { resolveCap, rolesForCapability };
 }
 
 async function resolveImportFile(fromFile, specifier) {
@@ -205,50 +247,209 @@ async function resolveImportFile(fromFile, specifier) {
   return null;
 }
 
-async function collectTransitiveSource(entryFile, maxDepth = 4) {
-  const visited = new Set();
-  const queue = [{ file: entryFile, depth: 0 }];
-  const combined = [];
+const fileAstCache = new Map();
+async function getFileAstInfo(filePath) {
+  if (fileAstCache.has(filePath)) return fileAstCache.get(filePath);
+  const text = await fs.readFile(filePath, 'utf8');
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
 
-  while (queue.length > 0) {
-    const { file, depth } = queue.shift();
-    if (visited.has(file) || depth > maxDepth) continue;
-    visited.add(file);
+  const imports = new Map(); // localName -> { specifier, importedName }
+  const reExports = new Map(); // exportedName -> { specifier, importedName }
+  const starReExports = []; // specifier[]
+  const declarations = new Map(); // name -> { text, node }
 
-    let text;
-    try {
-      text = await fs.readFile(file, 'utf8');
-    } catch {
-      continue;
-    }
-    combined.push({ file: toPosixRel(file), text });
-
-    if (depth === maxDepth) continue;
-    const importRegex = /(?:import|export)\s+(?:type\s+)?[\s\S]*?from\s+['"]([^'"]+)['"]/g;
-    let m;
-    while ((m = importRegex.exec(text)) !== null) {
-      const spec = m[1];
-      if (!spec.startsWith('@/') && !spec.startsWith('.')) continue;
-      // Avoid traversing into generic auth-context/rbac-matrix implementation files that mention all capabilities
-      if (
-        spec.includes('rbac-matrix') ||
-        spec.includes('auth-context') ||
-        spec.includes('auth.contracts') ||
-        spec.includes('tenant-transaction')
-      ) {
-        continue;
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const spec = stmt.moduleSpecifier.text;
+      const clause = stmt.importClause;
+      if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+        for (const el of clause.namedBindings.elements) {
+          imports.set(el.name.text, {
+            specifier: spec,
+            importedName: el.propertyName ? el.propertyName.text : el.name.text,
+          });
+        }
       }
-      const resolved = await resolveImportFile(file, spec);
-      if (resolved && !visited.has(resolved)) {
-        queue.push({ file: resolved, depth: depth + 1 });
+    } else if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const spec = stmt.moduleSpecifier.text;
+      if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          reExports.set(el.name.text, {
+            specifier: spec,
+            importedName: el.propertyName ? el.propertyName.text : el.name.text,
+          });
+        }
+      } else if (!stmt.exportClause) {
+        starReExports.push(spec);
+      }
+    } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+      declarations.set(stmt.name.text, { text: stmt.getText(sf), node: stmt });
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) {
+          declarations.set(decl.name.text, { text: stmt.getText(sf), node: decl });
+        }
+      }
+    } else if (ts.isClassDeclaration(stmt) && stmt.name) {
+      declarations.set(stmt.name.text, { text: stmt.getText(sf), node: stmt });
+      for (const member of stmt.members) {
+        if (ts.isMethodDeclaration(member) && ts.isIdentifier(member.name)) {
+          declarations.set(`${stmt.name.text}.${member.name.text}`, {
+            text: member.getText(sf),
+            node: member,
+          });
+          declarations.set(`.${member.name.text}`, {
+            text: member.getText(sf),
+            node: member,
+          });
+        }
       }
     }
   }
-  return combined;
+
+  const info = { filePath, text, sf, imports, reExports, starReExports, declarations };
+  fileAstCache.set(filePath, info);
+  return info;
 }
 
 /**
- * (c) Parse API Route Security Matrix from src/app/api/<...>/route.ts (+ src/app/auth/callback/route.ts).
+ * Traces only the specific function/method call graph starting from `entrySymbol` in `entryFile`,
+ * collecting capability literals and transaction/auth markers without leaking sibling handlers in the same file.
+ */
+async function traceFunctionGraph(entryFile, entrySymbol, maxDepth = 5) {
+  const visited = new Set();
+  const texts = [];
+
+  async function visit(filePath, symbolName, depth) {
+    const key = `${filePath}#${symbolName}`;
+    if (visited.has(key) || depth > maxDepth) return;
+    visited.add(key);
+
+    let info;
+    try {
+      info = await getFileAstInfo(filePath);
+    } catch {
+      return;
+    }
+
+    const decl = info.declarations.get(symbolName);
+    if (!decl) {
+      // Follow barrel re-exports (`export { foo } from './bar'` or `export * from './bar'`)
+      if (info.reExports.has(symbolName)) {
+        const re = info.reExports.get(symbolName);
+        const targetFile = await resolveImportFile(filePath, re.specifier);
+        if (targetFile) {
+          await visit(targetFile, re.importedName, depth);
+        }
+        return;
+      }
+      for (const spec of info.starReExports) {
+        const targetFile = await resolveImportFile(filePath, spec);
+        if (targetFile) {
+          await visit(targetFile, symbolName, depth);
+        }
+      }
+      return;
+    }
+    texts.push(decl.text);
+
+    // Find identifiers & property method calls inside this declaration
+    const calledIds = new Set();
+    const calledMethods = new Set();
+    function walk(node) {
+      if (ts.isCallExpression(node)) {
+        if (ts.isIdentifier(node.expression)) {
+          calledIds.add(node.expression.text);
+        } else if (ts.isPropertyAccessExpression(node.expression)) {
+          calledMethods.add(node.expression.name.text);
+          if (ts.isIdentifier(node.expression.expression)) {
+            calledIds.add(node.expression.expression.text);
+          }
+        }
+      }
+      ts.forEachChild(node, walk);
+    }
+    walk(decl.node);
+
+    // Follow local helper calls in the same file
+    for (const id of calledIds) {
+      if (info.declarations.has(id)) {
+        await visit(filePath, id, depth + 1);
+      } else if (info.imports.has(id)) {
+        const imp = info.imports.get(id);
+        if (
+          !imp.specifier.startsWith('@/') &&
+          !imp.specifier.startsWith('.')
+        ) {
+          continue;
+        }
+        if (
+          imp.specifier.includes('rbac-matrix') ||
+          imp.specifier.includes('auth-context') ||
+          imp.specifier.includes('auth.contracts') ||
+          imp.specifier.includes('tenant-transaction')
+        ) {
+          continue;
+        }
+        const targetFile = await resolveImportFile(filePath, imp.specifier);
+        if (targetFile) {
+          await visit(targetFile, imp.importedName, depth + 1);
+          // Also inspect use-case class methods called on objects returned by factory functions
+          const targetInfo = await getFileAstInfo(targetFile);
+          for (const method of calledMethods) {
+            if (targetInfo.declarations.has(`.${method}`)) {
+              await visit(targetFile, `.${method}`, depth + 1);
+            }
+          }
+        }
+      }
+    }
+
+    // Follow `.method()` calls into imported use-case files in the same module
+    for (const [, imp] of info.imports) {
+      if (!imp.specifier.startsWith('@/') && !imp.specifier.startsWith('.')) continue;
+      if (
+        !imp.specifier.includes('use-case') &&
+        !imp.specifier.includes('service') &&
+        !imp.specifier.includes('query') &&
+        !imp.specifier.includes('repository')
+      ) {
+        continue;
+      }
+      const targetFile = await resolveImportFile(filePath, imp.specifier);
+      if (!targetFile) continue;
+      const targetInfo = await getFileAstInfo(targetFile);
+      for (const method of calledMethods) {
+        if (targetInfo.declarations.has(`.${method}`)) {
+          await visit(targetFile, `.${method}`, depth + 1);
+        }
+        if (targetInfo.declarations.has(method)) {
+          await visit(targetFile, method, depth + 1);
+        }
+      }
+    }
+  }
+
+  await visit(entryFile, entrySymbol, 0);
+  return texts.join('\n');
+}
+
+function getRouteOrgFilter(routePath) {
+  if (routePath.startsWith('/api/salvage/') || routePath.startsWith('/api/marketplace/')) {
+    return 'SALVAGE_AND_EXPORT';
+  }
+  if (
+    routePath.startsWith('/api/cannabis/') ||
+    routePath.startsWith('/api/facility/') ||
+    routePath.startsWith('/api/edge/')
+  ) {
+    return 'CANNABIS_NURSERY_AND_PROCESSING';
+  }
+  return null;
+}
+
+/**
+ * (c) Parse per-method API Route Security Matrix from src/app/api/<...>/route.ts (+ src/app/auth/callback/route.ts).
  */
 async function parseRouteSecurityMatrix(rbac) {
   const apiDir = path.join(ROOT_DIR, 'src', 'app', 'api');
@@ -273,93 +474,136 @@ async function parseRouteSecurityMatrix(rbac) {
         .replace(/^src\/app\//, '')
         .replace(/\/route\.ts$/, '');
 
-    const routeContent = await fs.readFile(file, 'utf8');
-    const methods = [];
-    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+    const info = await getFileAstInfo(file);
+    const orgFilter = getRouteOrgFilter(routePath);
+    const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].filter((m) =>
+      info.declarations.has(m),
+    );
+
+    const perMethodSpecs = [];
+    let anyTenantTx = false;
+    let anyBootstrapTx = false;
+    let anyBareSelect1 = false;
+
+    for (const method of methods) {
+      const traced = await traceFunctionGraph(file, method, 5);
+      const fileAndTraced = `${info.text}\n${traced}`;
+
+      const usesEdge =
+        routePath.startsWith('/api/edge/') || /\bauthenticateEdgeToken\b/.test(traced);
+      const usesSession =
+        /\bresolveAuthSessionContext\b|\bresolveSession\b/.test(traced) &&
+        routePath !== '/auth/callback' &&
+        routePath !== '/api/auth/logout';
+
       if (
-        new RegExp(`export\\s+(?:async\\s+)?function\\s+${method}\\b`).test(routeContent) ||
-        new RegExp(`export\\s+const\\s+${method}\\b`).test(routeContent)
+        /\bwithTenantTransaction\b|\brunWithTenantTx\b|\bwithEdgeGatewayTransaction\b/.test(
+          traced,
+        ) ||
+        (routePath.startsWith('/api/admin/') && /\bcreatePrismaAuthRepository\b/.test(traced)) ||
+        (/\bcreatePrisma[A-Za-z]+Repository\b/.test(traced) && !routePath.startsWith('/api/auth/'))
       ) {
-        methods.push(method);
+        anyTenantTx = true;
       }
-    }
-
-    const sources = await collectTransitiveSource(file, 4);
-    const allText = sources.map((s) => s.text).join('\n');
-
-    const usesTenantTx =
-      /\bwithTenantTransaction\b/.test(allText) ||
-      /\brunWithTenantTx\b/.test(allText) ||
-      /\bwithEdgeGatewayTransaction\b/.test(allText) ||
-      (/\bcreatePrismaAuthRepository\b/.test(allText) && routePath.startsWith('/api/admin/'));
-    const usesBootstrapTx =
-      /\bwithAuthBootstrapTransaction\b/.test(allText) ||
-      (/\bcreatePrismaAuthRepository\b/.test(allText) && routePath === '/api/auth/mfa/sync');
-    const usesEdgeToken =
-      /\bauthenticateEdgeToken\b/.test(allText) ||
-      /\bEDGE_GATEWAY\b/.test(routeContent) ||
-      routePath.startsWith('/api/edge/');
-    const usesSessionAuth =
-      /\bresolveAuthSessionContext\b/.test(allText) &&
-      routePath !== '/auth/callback' &&
-      routePath !== '/api/auth/logout';
-    const usesBareSelect1 = /SELECT\s+1\b/i.test(allText) && routePath === '/api/health';
-
-    // Extract capabilities checked via assertCapability(..., 'CAP_ID')
-    const capabilities = new Set();
-    const capCallRegex = /\bassertCapability\s*\(\s*[^,]+,\s*['"]([A-Za-z0-9_:-]+)['"]/g;
-    let m;
-    while ((m = capCallRegex.exec(allText)) !== null) {
-      capabilities.add(m[1]);
-    }
-    // Also detect explicit role checks like session.role !== UserRole.ARCHITECT_CFO
-    const explicitRoles = new Set();
-    if (usesEdgeToken) {
-      explicitRoles.add('EDGE_GATEWAY');
-    }
-    for (const cap of capabilities) {
-      const rolesForCap = rbac.capRoles.get(cap);
-      if (rolesForCap) {
-        for (const r of rolesForCap) explicitRoles.add(r);
+      if (
+        /\bwithAuthBootstrapTransaction\b/.test(traced) ||
+        routePath === '/api/auth/mfa/sync'
+      ) {
+        anyBootstrapTx = true;
       }
-    }
-    if (/\bUserRole\.ARCHITECT_CFO\b/.test(allText) && explicitRoles.size === 0 && !usesEdgeToken) {
-      explicitRoles.add('ARCHITECT_CFO');
+      if (routePath === '/api/health' && /SELECT\s+1\b/i.test(fileAndTraced)) {
+        anyBareSelect1 = true;
+      }
+
+      if (usesEdge) {
+        perMethodSpecs.push({
+          method,
+          auth: 'EDGE_GATEWAY',
+          roles: new Set(['EDGE_GATEWAY']),
+        });
+        continue;
+      }
+
+      if (routePath === '/api/health' || routePath === '/auth/callback' || routePath === '/api/auth/logout') {
+        perMethodSpecs.push({ method, auth: 'PUBLIC', roles: new Set(['Public']) });
+        continue;
+      }
+
+      if (routePath === '/api/auth/mfa/sync') {
+        perMethodSpecs.push({
+          method,
+          auth: 'AAL1',
+          roles: new Set(['Authenticated org member']),
+        });
+        continue;
+      }
+
+      if (routePath === '/api/shared/labels/sheet') {
+        // Dynamically enforces barcode-prefix capability (FR-CAN-01:create for cannabis, FR-INT-02:create for salvage, etc.)
+        const roles = new Set();
+        for (const c of ['FR-CAN-01:create', 'FR-INT-02:create', 'FR-INT-01:create']) {
+          for (const r of rbac.rolesForCapability(c, null).roles) roles.add(r);
+        }
+        perMethodSpecs.push({ method, auth: 'AAL1', roles });
+        continue;
+      }
+
+      // Extract capability literals strictly from this method's call graph
+      const caps = new Set();
+      for (const m of traced.matchAll(/\bassertCapability\s*\(\s*[^,]+,\s*['"]([A-Za-z0-9_:-]+)['"]/g)) {
+        caps.add(m[1]);
+      }
+      for (const m of traced.matchAll(/\bassertAnyCapability\s*\(\s*[^,]+,\s*\[([\s\S]*?)\]/g)) {
+        for (const c of m[1].matchAll(/['"]([A-Za-z0-9_:-]+)['"]/g)) {
+          caps.add(c[1]);
+        }
+      }
+      // Also match ternary assertCapability(session, cond ? 'CAP_A' : 'CAP_B')
+      for (const m of traced.matchAll(/\bassertCapability\s*\(\s*[^,]+,([\s\S]*?)\);/g)) {
+        for (const c of m[1].matchAll(/['"]([A-Za-z0-9_:-]+)['"]/g)) {
+          caps.add(c[1]);
+        }
+      }
+
+      const roles = new Set();
+      let hasAal1 = false;
+      let hasAal2 = false;
+
+      for (const cap of caps) {
+        const resolved = rbac.rolesForCapability(cap, orgFilter);
+        for (const r of resolved.roles) roles.add(r);
+        if (resolved.requiresAal2) hasAal2 = true;
+        else hasAal1 = true;
+      }
+
+      let auth = 'PUBLIC';
+      if (usesSession || caps.size > 0) {
+        if (hasAal2 && !hasAal1) auth = 'AAL2';
+        else if (hasAal2 && hasAal1) auth = 'AAL1 / AAL2';
+        else auth = 'AAL1';
+      }
+
+      perMethodSpecs.push({ method, auth, roles });
     }
 
-    let authBoundary = 'PUBLIC';
-    if (usesEdgeToken) {
-      authBoundary = 'EDGE_GATEWAY';
-    } else if (routePath === '/api/auth/mfa/sync') {
-      authBoundary = 'AAL1';
-    } else if (usesSessionAuth) {
-      const aal2Caps = [...capabilities].filter((c) => rbac.capAal2.get(c) === true);
-      const aal1Caps = [...capabilities].filter((c) => rbac.capAal2.get(c) === false);
-      const explicitAal2 = /\brequiresAal2\b|\bsession\.aal\s*!==\s*['"]aal2['"]/.test(allText);
-      if ((aal2Caps.length > 0 && aal1Caps.length === 0) || (explicitAal2 && aal1Caps.length === 0)) {
-        authBoundary = 'AAL2';
-      } else if (aal2Caps.length > 0 && aal1Caps.length > 0) {
-        authBoundary = 'AAL1 / AAL2';
-      } else {
-        authBoundary = 'AAL1';
-      }
-    }
+    // Format per-method auth + roles clearly (collapse if all methods share identical auth & roles)
+    const uniqueAuths = [...new Set(perMethodSpecs.map((s) => s.auth))];
+    const authBoundary =
+      uniqueAuths.length === 1
+        ? uniqueAuths[0]
+        : perMethodSpecs.map((s) => `${s.method}: ${s.auth}`).join('; ');
+
+    const roleKey = (s) => [...s.roles].sort().join(', ') || 'Authenticated org member';
+    const uniqueRoleSets = [...new Set(perMethodSpecs.map(roleKey))];
+    const rolesLabel =
+      uniqueRoleSets.length === 1
+        ? uniqueRoleSets[0]
+        : perMethodSpecs.map((s) => `**${s.method}:** ${roleKey(s)}`).join('; ');
 
     let tenantTxLabel = 'No';
-    if (usesTenantTx) {
-      tenantTxLabel = 'Yes (`withTenantTransaction`)';
-    } else if (usesBootstrapTx) {
-      tenantTxLabel = 'Bootstrap (`withAuthBootstrapTransaction`)';
-    } else if (usesBareSelect1) {
-      tenantTxLabel = 'No (bare `SELECT 1`)';
-    }
-
-    const rolesLabel =
-      authBoundary === 'PUBLIC'
-        ? 'Public'
-        : explicitRoles.size > 0
-          ? [...explicitRoles].sort().join(', ')
-          : 'Authenticated org member';
+    if (anyTenantTx) tenantTxLabel = 'Yes (`withTenantTransaction`)';
+    else if (anyBootstrapTx) tenantTxLabel = 'Bootstrap (`withAuthBootstrapTransaction`)';
+    else if (anyBareSelect1) tenantTxLabel = 'No (bare `SELECT 1`)';
 
     rows.push({
       routePath,
